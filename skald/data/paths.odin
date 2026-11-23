@@ -8,6 +8,7 @@ Datasets are large, so the root is best kept outside synced folders
 (OneDrive, Dropbox, iCloud). Expected layout, as the archives unpack:
 
     <root>/LibriTTS_R/dev-clean/<speaker>/<chapter>/<utterance>.wav
+    <root>/cmudict/cmudict.dict        (cmusphinx/cmudict, with its LICENSE)
 */
 package data
 
@@ -33,6 +34,14 @@ libritts_r_dir :: proc(subset: string, allocator := context.allocator) -> (dir: 
 	defer delete(root, context.temp_allocator)
 	dir, _ = filepath.join({root, "LibriTTS_R", subset}, allocator)
 	return dir, os.is_dir(dir)
+}
+
+// <root>/cmudict/cmudict.dict, and whether that file exists.
+cmudict_path :: proc(allocator := context.allocator) -> (path: string, ok: bool) {
+	root := data_root(context.temp_allocator)
+	defer delete(root, context.temp_allocator)
+	path, _ = filepath.join({root, "cmudict", "cmudict.dict"}, allocator)
+	return path, os.exists(path)
 }
 
 @(private)

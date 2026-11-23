@@ -67,6 +67,16 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	dtw_mcd_test()
 	free_all(context.temp_allocator)
+	normalize_test()
+	free_all(context.temp_allocator)
+	phoneme_lexicon_test()
+	free_all(context.temp_allocator)
+	frontend_test()
+	free_all(context.temp_allocator)
+	g2p_metrics_test()
+	free_all(context.temp_allocator)
+	g2p_parity_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)

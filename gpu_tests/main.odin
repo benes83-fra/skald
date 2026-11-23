@@ -10,7 +10,9 @@ package main
 import gpu "../wotan/wotan/gpu"
 import t "../wotan/wotan/tensor"
 import common "../tests/common"
+import text "../skald/text"
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:os"
 
@@ -55,6 +57,8 @@ main :: proc() {
 
 	gpu_mlp_training_test()
 	free_all(context.temp_allocator)
+	gpu_g2p_parity_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d GPU check(s) FAILED", failures)
@@ -80,4 +84,37 @@ gpu_mlp_training_test :: proc() {
 	check(dp <= 1e-5, "parameters differ from torch by %.2e", dp)
 	check(fallbacks == 0, "%d ops ran on the CPU fallback", fallbacks)
 	fmt.printfln("    losses %.6f -> %.6f; max diff to torch: losses %.1e, parameters %.1e; %d launches", r.losses[0], r.losses[2], dl, dp, st.dispatches)
+}
+
+// The G2P transformer's parity run (tests/g2p_test.odin) with the model on
+// the GPU, which computes in f32: the loss, every gradient and the first 30
+// training losses agree with torch's float64 values to f32 precision, with
+// no CPU fallback.
+gpu_g2p_parity_test :: proc() {
+	fmt.println("gpu_g2p_parity_test: G2P transformer on the GPU against PyTorch")
+	gpu.reset_stats()
+	m := common.g2p_parity_model()
+	defer text.g2p_model_free(&m)
+	r := common.g2p_parity_run(&m, proc(ps: []^t.Tensor) {gpu.to_device(ps)})
+	defer delete(r.grads)
+	st := gpu.stats()
+	fallbacks := 0
+	for op in t.Op {fallbacks += st.forward_fallbacks[op] + st.backward_fallbacks[op]}
+	dl := abs(r.loss - common.REF_G2P_LOSS) / common.REF_G2P_LOSS
+	dg := 0.0
+	for k := 0; k < len(r.grads); k += 2 {
+		ref := common.REF_G2P_GRADS[k + 1]
+		if ref > 1e-12 {
+			dg = max(dg, abs(math.sqrt(r.grads[k + 1]) - math.sqrt(ref)) / math.sqrt(ref))
+		}
+	}
+	dt := 0.0
+	for v, i in r.losses[:30] {
+		dt = max(dt, abs(v - common.REF_G2P_TRAIN_LOSSES[i]) / common.REF_G2P_TRAIN_LOSSES[i])
+	}
+	check(dl <= 1e-5, "loss differs from torch by %.2e (relative)", dl)
+	check(dg <= 1e-3, "gradient norms differ from torch by %.2e (relative)", dg)
+	check(dt <= 1e-4, "first 30 training losses differ from torch by %.2e (relative)", dt)
+	check(fallbacks == 0, "%d ops ran on the CPU fallback", fallbacks)
+	fmt.printfln("    loss %.1e, gradient norms %.1e, first 30 training losses %.1e (relative to torch); %d launches, %d fallbacks", dl, dg, dt, st.dispatches, fallbacks)
 }
