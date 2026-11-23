@@ -1,0 +1,3 @@
+[submodule "wotan"]
+	path = wotan
+	url = https://github.com/benes83-fra/wotan.git
