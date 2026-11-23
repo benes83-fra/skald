@@ -13,3 +13,6 @@
 /data/
 /runs/
 /checkpoints/
+
+# Python bytecode of the reference scripts
+__pycache__/
