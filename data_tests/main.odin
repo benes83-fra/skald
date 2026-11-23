@@ -48,6 +48,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	flac_mp3_decode_test()
 	free_all(context.temp_allocator)
+	dsp_speech_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)

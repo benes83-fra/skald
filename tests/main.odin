@@ -55,6 +55,18 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	trim_test()
 	free_all(context.temp_allocator)
+	fft_test()
+	free_all(context.temp_allocator)
+	stft_test()
+	free_all(context.temp_allocator)
+	mel_test()
+	free_all(context.temp_allocator)
+	f0_test()
+	free_all(context.temp_allocator)
+	griffin_lim_test()
+	free_all(context.temp_allocator)
+	dtw_mcd_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)
