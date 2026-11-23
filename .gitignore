@@ -1,0 +1,15 @@
+# build outputs
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.o
+*.obj
+*.bin
+/build/
+
+# local data and training output
+/data/
+/runs/
+/checkpoints/

@@ -1,0 +1,43 @@
+/*
+Datasets: where they live on disk (and, from work package S4 on, preparation,
+feature caches and batching).
+
+All datasets sit under one data root: the folder named by the environment
+variable SKALD_DATA, or `data` in the working directory when it is unset.
+Datasets are large, so the root is best kept outside synced folders
+(OneDrive, Dropbox, iCloud). Expected layout, as the archives unpack:
+
+    <root>/LibriTTS_R/dev-clean/<speaker>/<chapter>/<utterance>.wav
+*/
+package data
+
+import "core:os"
+import "core:path/filepath"
+
+DATA_ROOT_ENV :: "SKALD_DATA"
+
+// The data root (see the package comment). The string is allocated.
+data_root :: proc(allocator := context.allocator) -> string {
+	if v, found := os.lookup_env(DATA_ROOT_ENV, allocator); found && len(v) > 0 {
+		return v
+	}
+	return clone(DEFAULT_DATA_ROOT, allocator)
+}
+
+DEFAULT_DATA_ROOT :: "data"
+
+// <root>/LibriTTS_R/<subset> (subset as in the archive names: "dev-clean",
+// "train-clean-100", ...), and whether that folder exists.
+libritts_r_dir :: proc(subset: string, allocator := context.allocator) -> (dir: string, ok: bool) {
+	root := data_root(context.temp_allocator)
+	defer delete(root, context.temp_allocator)
+	dir, _ = filepath.join({root, "LibriTTS_R", subset}, allocator)
+	return dir, os.is_dir(dir)
+}
+
+@(private)
+clone :: proc(s: string, allocator := context.allocator) -> string {
+	b := make([]u8, len(s), allocator)
+	copy(b, s)
+	return string(b)
+}

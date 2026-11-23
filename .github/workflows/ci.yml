@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            wgpu: wgpu-windows-x86_64-msvc-release
+            exe: .exe
+          - os: macos-14
+            wgpu: wgpu-macos-aarch64-release
+            exe: ""
+          - os: ubuntu-latest
+            wgpu: wgpu-linux-x86_64-release
+            exe: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      # the Odin release the code is developed with
+      - uses: laytan/setup-odin@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          release: dev-2026-11
+
+      # wgpu-native: the version Odin's vendor:wgpu bindings are written for,
+      # unzipped where the bindings look for it
+      - name: wgpu-native
+        shell: bash
+        run: |
+          root="$(odin root | tr '\\' '/')"
+          dest="${root%/}/vendor/wgpu/lib/${{ matrix.wgpu }}"
+          if [ ! -e "$dest/lib" ]; then
+            curl -fsSL -o wgpu.zip "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/${{ matrix.wgpu }}.zip"
+            mkdir -p "$dest"
+            unzip -q wgpu.zip -d "$dest"
+          fi
+
+      # vendor:miniaudio ships prebuilt for Windows only
+      - name: miniaudio
+        if: runner.os != 'Windows'
+        shell: bash
+        run: make -C "$(odin root)/vendor/miniaudio/src"
+
+      - name: Build the CLI
+        shell: bash
+        run: |
+          mkdir -p build
+          odin build cmd/skald -out:build/skald${{ matrix.exe }}
+          ./build/skald${{ matrix.exe }} --version
+
+      - name: CPU tests
+        shell: bash
+        run: odin run tests -debug
+
+      # built only: CI has no datasets, so running it would just count missing data.
+      # Building it checks that miniaudio links on every platform.
+      - name: Build the real-data tests
+        shell: bash
+        run: odin build data_tests -out:build/data_tests${{ matrix.exe }}
+
+      # CI runners have no GPU: the suite builds, links wgpu-native and prints SKIP
+      - name: GPU tests
+        shell: bash
+        run: odin run gpu_tests -debug
