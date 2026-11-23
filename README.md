@@ -37,7 +37,7 @@ The test programs exit with code 1 if a check fails. Debug builds also report le
 
 Packages import wotan by relative path (`../wotan/wotan/tensor` from a top-level folder), so no `-collection` flags are needed.
 
-To type-check for another platform: `odin check tests -target:darwin_arm64` (or `linux_amd64`, `windows_amd64`). Checking `gpu_tests` for a target needs that target's wgpu-native library installed.
+To type-check for another platform: `odin check tests -target:darwin_arm64` (or `linux_amd64`, `windows_amd64`). Checking `gpu_tests` for a target needs that target's wgpu-native library installed, and `data_tests` needs the target's miniaudio library (Odin's release ships it for Windows and macOS; for Linux run `build_miniaudio.sh` on Linux).
 
 ## Data
 
@@ -77,6 +77,6 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `tests` | `trim_test` | silence trimming and splitting give `librosa.effects.trim`/`split`'s intervals at 20, 40 and 60 dB, including an all-zero clip |
 | `gpu_tests` | `gpu_mlp_training_test` | the same steps on the GPU agree with torch to 1e-5 (the GPU computes in f32), with no CPU fallback |
 | `data_tests` | `libritts_audio_test` | on three LibriTTS-R dev-clean utterances: WAV samples equal soundfile's; resampling to 16 and 44.1 kHz equals scipy; loudness equals pyloudnorm; trim and split equal librosa |
-| `data_tests` | `flac_mp3_decode_test` | the same utterances as FLAC decode to exactly the original WAV samples; as MP3, length and level agree with soundfile's decoder |
+| `data_tests` | `flac_mp3_decode_test` | the same utterances, written as FLAC and MP3 by soundfile: the FLAC decodes to exactly the original WAV samples; the MP3 has soundfile's length, samples within 1e-4 and energy within 1e-5 of soundfile's decode |
 
 Reference values come from [tools/ref/mlp_step.py](tools/ref/mlp_step.py), [tools/ref/audio_ref.py](tools/ref/audio_ref.py) (which also writes the WAV fixtures in `tests/data/audio/`) and [tools/ref/audio_data_ref.py](tools/ref/audio_data_ref.py).

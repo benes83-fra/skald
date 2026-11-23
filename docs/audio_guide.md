@@ -55,7 +55,7 @@ a, ok := audio_decode.decode_file("p225_001_mic1.flac")
 b, ok2 := audio_decode.load("anything.wav")   // .wav through audio.wav_read, the rest through decode_file
 ```
 
-FLAC is decoded to integers and converted exactly, so the samples equal what soundfile reads; `format` is set to the smallest PCM width that holds them. MP3 is decoded to float32 (`format` is `Float32`). MP3 decoders differ in how they treat the encoder delay at the start of a file, so MP3 samples can be shifted against another decoder's output. Prefer lossless sources for training data.
+FLAC is decoded to integers and converted exactly, so the samples equal what soundfile reads; `format` is set to the smallest PCM width that holds them. MP3 is decoded to float32 (`format` is `Float32`); the encoder delay and padding recorded in the file are removed, so the length matches the original audio and soundfile's decode, and samples agree with soundfile's to about 1e-5 (two float decoders, not bit-exact). MP3 is lossy; prefer lossless sources for training data.
 
 ## Resampling
 

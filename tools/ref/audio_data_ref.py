@@ -29,11 +29,12 @@ import scipy.signal
 import soundfile as sf
 
 UTTERANCES = [
-    "LibriTTS_R/dev-clean/84/121123/84_121123_000007_000001.wav",
-    "LibriTTS_R/dev-clean/2412/153948/2412_153948_000003_000000.wav",
-    "LibriTTS_R/dev-clean/6313/66125/6313_66125_000025_000000.wav",
+    "LibriTTS_R/dev-clean/1272/128104/1272_128104_000003_000000.wav",
+    "LibriTTS_R/dev-clean/1462/170138/1462_170138_000001_000004.wav",
+    "LibriTTS_R/dev-clean/1673/143396/1673_143396_000014_000010.wav",
 ]
 PICK = [0, 1, 1000, 5000, -2, -1]
+MP3_PICK = [5000, 20000, 50000, 100000, 110000]
 
 
 def sums(x):
@@ -87,7 +88,7 @@ def main():
         print(f"\ttrim60 = {{{t60[0]}, {t60[1]}}},")
         print(f"\ttrim30 = {{{t30[0]}, {t30[1]}}},")
         print(f"\tsplit30 = {{{', '.join(str(int(v)) for v in s30.ravel())}}},")
-        print(f"\tmp3 = {fmt_list([len(xm), *sums(xm)])},")
+        print(f"\tmp3 = {fmt_list([len(xm), *sums(xm), *[xm[i] for i in MP3_PICK]])},")
         print("},")
 
 
