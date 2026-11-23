@@ -352,21 +352,24 @@ g2p_predict :: proc(m: ^G2P_Model, words: []string, allocator := context.allocat
 		seqs[i] = make([dynamic]u8, context.temp_allocator)
 	}
 
+	// the encoder output is computed once (outside a scope, so its detached
+	// copy outlives the pass) and each decoding step runs in its own no-grad
+	// scope, which frees that step's tensors
+	encoded := g2p_encode(m, b.src, b.src_mask, false)
+	memory := t.tensor_detach(encoded)
+	t.tensor_free_graph(encoded)
+	defer t.tensor_free(memory)
 	scope: t.Graph_Scope
 	defer t.graph_scope_destroy(&scope)
-	t.graph_begin(&scope, no_grad = true)
-	memory := g2p_encode(m, b.src, b.src_mask, false)
-	inputs := make([dynamic]^t.Tensor, context.temp_allocator)
-	defer {
-		for x in inputs {
-			t.tensor_free(x)
-		}
-		delete(inputs)
-	}
 	for step in 1 ..= G2P_MAX_LEN + 1 {
 		tgt := ids_tensor(B, step)
 		mask := ids_tensor(B, step)
-		append(&inputs, tgt, mask)
+		defer {
+			t.tensor_free(tgt)
+			t.tensor_free(mask)
+		}
+		t.graph_begin(&scope, no_grad = true)
+		defer t.graph_end(&scope)
 		for i in 0 ..< B {
 			row := tgt.data.data[i * step:(i + 1) * step]
 			row[0] = G2P_TGT_BOS
@@ -402,7 +405,6 @@ g2p_predict :: proc(m: ^G2P_Model, words: []string, allocator := context.allocat
 			break
 		}
 	}
-	t.graph_end(&scope)
 	for i in 0 ..< B {
 		out[i] = make([]u8, len(seqs[i]), allocator)
 		copy(out[i], seqs[i][:])

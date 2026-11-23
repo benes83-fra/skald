@@ -208,7 +208,9 @@ G2P_Step_Hook :: #type proc(user: rawptr, step: int)
 // learning rate, gradient clipping and dropout. Steps run from `start_step`
 // to cfg.steps; the batches of each epoch come from a shuffle seeded with
 // cfg.seed and the epoch number, so a run resumed at any step sees the same
-// batches. Every cfg.log_every steps a row goes to `log` (loss averaged over
+// batches, and the random generator (dropout) is reseeded from the step:
+// with checkpoints (g2p_save with the optimizer) the resumed run is
+// identical to an uninterrupted one. Every cfg.log_every steps a row goes to `log` (loss averaged over
 // the interval); every cfg.eval_every steps and at the end the dev scores
 // are added and `hook` (if any) runs. Returns the last dev scores.
 g2p_train :: proc(
@@ -262,6 +264,9 @@ g2p_train :: proc(
 			prons[i] = lexicon_pron(lex, ex.pron[k])
 		}
 		batch := g2p_batch_make(words, prons)
+		// dropout draws from a generator reseeded every step, so a run
+		// resumed from a checkpoint repeats the uninterrupted one exactly
+		rand.reset(cfg.seed * 7919 + u64(step) + 1)
 
 		t.graph_begin(&scope)
 		nn.adam_zero_grad(opt)

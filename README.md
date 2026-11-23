@@ -2,7 +2,7 @@
 
 Voice cloning in Odin: text-to-speech models trained from scratch with [wotan](https://github.com/benes83-fra/wotan), cloned to a new voice from minutes of consented recordings. [SPEC.md](SPEC.md) describes the plan and its work packages.
 
-So far skald has its audio layer (WAV reading and writing, FLAC and MP3 decoding, resampling, loudness normalisation, silence trimming; [docs/audio_guide.md](docs/audio_guide.md)) and its signal processing (FFT, STFT, log-mel features, F0 by pYIN, Griffin-Lim, DTW and mel-cepstral distortion; [docs/dsp_guide.md](docs/dsp_guide.md)). The command-line tool only reports its version; the test suites also check that wotan trains correctly on the machine.
+So far skald has its audio layer (WAV reading and writing, FLAC and MP3 decoding, resampling, loudness normalisation, silence trimming; [docs/audio_guide.md](docs/audio_guide.md)), its signal processing (FFT, STFT, log-mel features, F0 by pYIN, Griffin-Lim, DTW and mel-cepstral distortion; [docs/dsp_guide.md](docs/dsp_guide.md)), and its English text front end (normalisation, CMUdict, a transformer G2P model trained with wotan; [docs/text_guide.md](docs/text_guide.md)). The command-line tool can train and evaluate the G2P model and convert text to phonemes.
 
 ## Requirements
 
@@ -39,6 +39,16 @@ Packages import wotan by relative path (`../wotan/wotan/tensor` from a top-level
 
 To type-check for another platform: `odin check tests -target:darwin_arm64` (or `linux_amd64`, `windows_amd64`). Checking `gpu_tests` for a target needs that target's wgpu-native library installed, and `data_tests` needs the target's miniaudio library (Odin's release ships it for Windows and macOS; for Linux run `build_miniaudio.sh` on Linux).
 
+## Commands
+
+```
+skald phonemize "Dr. Smith paid $5.50."   # text to phonemes (CMUdict, then the G2P model)
+skald g2p-train                           # train the G2P model; resumes a checkpoint in the run folder
+skald g2p-eval --split test               # phoneme and word error rates of the G2P model
+```
+
+`skald --help` lists the options. Training uses the GPU when one is available.
+
 ## Data
 
 Datasets live under one data root: the folder named by the environment variable `SKALD_DATA`, or `data/` in the repository when it is unset (git ignores it). They are large, so keep the root outside cloud-synced folders such as OneDrive. Unpack each archive into the root as it comes:
@@ -46,6 +56,9 @@ Datasets live under one data root: the folder named by the environment variable 
 | Dataset | Licence | Download | Expected path |
 |---|---|---|---|
 | LibriTTS-R dev-clean (1.3 GB packed, 24 kHz WAV) | CC BY 4.0 | [openslr.org/141](https://www.openslr.org/141/) `dev_clean.tar.gz` | `<root>/LibriTTS_R/dev-clean/` |
+| CMU Pronouncing Dictionary (3.6 MB) | BSD-style | `cmudict.dict` and `LICENSE` from [cmusphinx/cmudict](https://github.com/cmusphinx/cmudict) (tested with commit 74790861) | `<root>/cmudict/cmudict.dict` |
+
+Training runs write to `<root>/runs/` (for example `<root>/runs/g2p`).
 
 `data_tests` also reads files derived from the datasets under `<root>/derived/`; `python tools/ref/audio_data_ref.py <root>` and `python tools/ref/dsp_data_ref.py <root>` write them (see the scripts).
 
@@ -58,7 +71,7 @@ Datasets live under one data root: the folder named by the environment variable 
 | `tests/` | CPU tests, one program; `tests/common/` holds code shared with the GPU tests |
 | `gpu_tests/` | GPU tests, a separate program because only it links wgpu-native |
 | `data_tests/` | tests on real datasets, a separate program because CI has no datasets |
-| `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md)) |
+| `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md), [text](docs/text_guide.md)) |
 | `tools/ref/` | Python scripts that compute reference values for the tests (development only; plain `python` with torch 2.1.0) |
 | `wotan/` | the wotan submodule |
 
@@ -81,9 +94,17 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `tests` | `f0_test` | YIN and pYIN equal `librosa.yin`/`pyin` on a harmonic glide: every frame's F0, voicing and voicing probability |
 | `tests` | `griffin_lim_test` | Griffin-Lim after 8 and 32 iterations gives librosa's waveform and spectral convergence |
 | `tests` | `dtw_mcd_test` | the DTW path and cost equal `librosa.sequence.dtw`'s; mel cepstrum and MCD-DTW equal a scipy/numpy computation |
+| `tests` | `normalize_test` | the text normaliser turns each of 73 inputs (numbers, years, ordinals, dates, times, currency, units, abbreviations, punctuation) into its expected text |
+| `tests` | `phoneme_lexicon_test` | the 69 ARPAbet symbols round-trip; the dictionary parser handles alternatives, comments, case and bad lines |
+| `tests` | `frontend_test` | text becomes lexicon phonemes, word boundaries and punctuation; an unknown word without a G2P model fails |
+| `tests` | `g2p_metrics_test` | edit distance with and without stress |
+| `tests` | `g2p_parity_test` | the G2P transformer equals a PyTorch copy with the same weights: loss (exact), every gradient (4e-14), the first 60 of 150 Adam steps (1e-12) and the greedy decoding afterwards |
+| `tests` | `g2p_resume_test` | training resumed from a checkpoint (with dropout) ends with bit-identical parameters; the model file round-trips |
 | `gpu_tests` | `gpu_mlp_training_test` | the same steps on the GPU agree with torch to 1e-5 (the GPU computes in f32), with no CPU fallback |
+| `gpu_tests` | `gpu_g2p_parity_test` | the G2P parity run on the GPU agrees with torch to f32 precision (loss, gradient norms, the first 30 training losses), with no CPU fallback |
 | `data_tests` | `libritts_audio_test` | on three LibriTTS-R dev-clean utterances: WAV samples equal soundfile's; resampling to 16 and 44.1 kHz equals scipy; loudness equals pyloudnorm; trim and split equal librosa |
 | `data_tests` | `flac_mp3_decode_test` | the same utterances, written as FLAC and MP3 by soundfile: the FLAC decodes to exactly the original WAV samples; the MP3 has soundfile's length, samples within 1e-4 and energy within 1e-5 of soundfile's decode |
 | `data_tests` | `dsp_speech_test` | on the same utterances: pYIN agrees with `librosa.pyin` on at least 98 % of voicing decisions and within 1 % on F0; log-mel equals librosa's (1e-10 relative); 32 Griffin-Lim iterations reach librosa's spectral convergence, and the MCD-DTW to the original equals the reference |
+| `data_tests` | `cmudict_test` | the real CMUdict loads (over 120,000 words), known words have their pronunciations, the train/dev/test split has its 93/2/5 % shares, and a sentence converts fully |
 
-Reference values come from [tools/ref/mlp_step.py](tools/ref/mlp_step.py), [tools/ref/audio_ref.py](tools/ref/audio_ref.py) (which also writes the WAV fixtures in `tests/data/audio/`), [tools/ref/dsp_ref.py](tools/ref/dsp_ref.py), and, for `data_tests`, [tools/ref/audio_data_ref.py](tools/ref/audio_data_ref.py) and [tools/ref/dsp_data_ref.py](tools/ref/dsp_data_ref.py).
+Reference values come from [tools/ref/mlp_step.py](tools/ref/mlp_step.py), [tools/ref/audio_ref.py](tools/ref/audio_ref.py) (which also writes the WAV fixtures in `tests/data/audio/`), [tools/ref/dsp_ref.py](tools/ref/dsp_ref.py), [tools/ref/g2p_ref.py](tools/ref/g2p_ref.py), and, for `data_tests`, [tools/ref/audio_data_ref.py](tools/ref/audio_data_ref.py) and [tools/ref/dsp_data_ref.py](tools/ref/dsp_data_ref.py).

@@ -1,7 +1,13 @@
 package main
 
 import "common"
+import nn "../wotan/wotan/nn"
+import t "../wotan/wotan/tensor"
 import text "../skald/text"
+import train "../skald/train"
+import "core:math/rand"
+import "core:os"
+import "core:strings"
 import "core:fmt"
 import "core:math"
 
@@ -89,4 +95,110 @@ g2p_metrics_test :: proc() {
 	}
 	check(text.g2p_split_of("hello") == text.g2p_split_of("hello"), "split is deterministic")
 	fmt.println("    edit distances with and without stress as expected")
+}
+
+// A synthetic dictionary of consonant-vowel-consonant words (not real data:
+// it only has to be learnable and deterministic).
+synthetic_dictionary :: proc(n: int) -> string {
+	CONS := "bdgkmnpst"
+	VOWS := "aeiou"
+	CONS_PH := [9]string{"B", "D", "G", "K", "M", "N", "P", "S", "T"}
+	VOWS_PH := [5]string{"AA1", "EH1", "IY1", "OW1", "UW1"}
+	b := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< n {
+		c1, v, c2 := i % 9, (i / 9) % 5, (i / 45) % 9
+		fmt.sbprintf(&b, "%c%c%c %s %s %s\n", CONS[c1], VOWS[v], CONS[c2], CONS_PH[c1], VOWS_PH[v], CONS_PH[c2])
+	}
+	return strings.to_string(b)
+}
+
+// Training resumed from a checkpoint (model, Adam state, step) repeats the
+// uninterrupted run exactly, with dropout on (counter-based masks), and the
+// G2P file round-trips the configuration and weights.
+g2p_resume_test :: proc() {
+	fmt.println("g2p_resume_test: G2P training resumed from a checkpoint repeats the uninterrupted run")
+	prev := t.set_dropout_masks(.Counter)
+	defer t.set_dropout_masks(prev)
+	lex, _ := text.parse_cmudict(synthetic_dictionary(200))
+	defer text.lexicon_destroy(&lex)
+	cfg := common.G2P_TINY
+	cfg.dropout = 0.1
+	tc := text.G2P_TRAIN_DEFAULT
+	tc.steps = 6
+	tc.batch_size = 8
+	tc.warmup_steps = 2
+	tc.log_every = 3
+	tc.eval_every = 3
+	tc.eval_words = 10
+	dir := "build/g2p_resume_test"
+	ckpt := "build/g2p_resume_test/checkpoint.bin"
+	os.remove_all(dir)
+	defer os.remove_all(dir)
+	log, log_ok := train.run_log_open(dir, text.G2P_LOG_COLUMNS, quiet = true)
+	check(log_ok, "cannot open the run log")
+	defer train.run_log_close(&log)
+
+	Run :: struct {
+		m:    ^text.G2P_Model,
+		opt:  ^nn.Adam,
+		path: string,
+	}
+	// the uninterrupted run, saving a checkpoint at step 3
+	rand.reset(5)
+	a := text.g2p_model_new(cfg)
+	defer text.g2p_model_free(&a)
+	opt_a := nn.adam_new()
+	defer nn.adam_free(&opt_a)
+	text.g2p_register(&opt_a, &a)
+	run := Run{&a, &opt_a, ckpt}
+	text.g2p_train(&a, &opt_a, &lex, tc, &log, hook = proc(user: rawptr, step: int) {
+			r := (^Run)(user)
+			if step == 3 {
+				text.g2p_save(r.m, r.path, r.opt, step)
+			}
+		}, hook_user = &run)
+
+	// resumed: a new model and optimizer from the checkpoint, steps 3 to 6
+	opt_b := nn.adam_new()
+	defer nn.adam_free(&opt_b)
+	b, step, ok := text.g2p_load(ckpt, &opt_b, text.g2p_register)
+	defer text.g2p_model_free(&b)
+	check(ok && step == 3 && b.cfg == cfg, "checkpoint load: ok %v, step %d, config %v", ok, step, b.cfg)
+	if !ok {
+		return
+	}
+	text.g2p_train(&b, &opt_b, &lex, tc, &log, start_step = step)
+	pa := text.g2p_parameters(&a, context.temp_allocator)
+	pb := text.g2p_parameters(&b, context.temp_allocator)
+	differ := 0
+	for p, k in pa {
+		for v, i in p.data.data {
+			if v != pb[k].data.data[i] {
+				differ += 1
+			}
+		}
+	}
+	check(differ == 0, "%d parameter values differ between the resumed and the uninterrupted run", differ)
+
+	// weights-only model file
+	model_path := "build/g2p_resume_test/model.bin"
+	check(text.g2p_save(&a, model_path), "saving the model failed")
+	c, _, cok := text.g2p_load(model_path)
+	defer text.g2p_model_free(&c)
+	pc := text.g2p_parameters(&c, context.temp_allocator)
+	same := cok
+	for p, k in pa {
+		if same {
+			same = len(p.data.data) == len(pc[k].data.data)
+		}
+		for v, i in p.data.data {
+			if same && v != pc[k].data.data[i] {
+				same = false
+			}
+		}
+	}
+	check(same, "the model file does not round-trip")
+	_, _, missing := text.g2p_load("build/g2p_resume_test/none.bin")
+	check(!missing, "loading a missing file should fail")
+	fmt.printfln("    6 steps with a checkpoint at step 3: resumed run identical (%d values differ); model file round-trips", differ)
 }
