@@ -79,6 +79,10 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	g2p_resume_test()
 	free_all(context.temp_allocator)
+	data_pipeline_test()
+	free_all(context.temp_allocator)
+	data_split_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)

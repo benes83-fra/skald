@@ -1,5 +1,5 @@
 // The skald command-line tool. The commands of the later work packages
-// (prepare, train, record, clone, say, detect, eval) come with them.
+// (train, record, clone, say, detect, eval) come with them.
 package main
 
 import gpu "../../wotan/wotan/gpu"
@@ -30,6 +30,16 @@ commands:
       --cpu            train on the CPU even if a GPU is available
   g2p-eval [--model FILE] [--split test|dev] [--cpu]
                                      phoneme and word error rates of a G2P model
+  prepare DATASET [options]          prepare a dataset into a feature store
+      DATASET          ljspeech | vctk | libritts-r SUBSET | user DIR SPEAKER
+      --out DIR        output folder (default <data root>/prepared/<name>);
+                       a stopped preparation there is resumed
+      --threads N      worker threads (default: one per core)
+      --limit N        only the first N utterances (by id)
+      --mic mic1|mic2  VCTK microphone (default mic1)
+      --model FILE     G2P model for words outside CMUdict
+      --fresh          start over even if DIR holds a preparation
+  dataset-info DIR                   summary of a prepared dataset
   --version                          print the version
   --help                             print this help
 
@@ -55,6 +65,10 @@ main :: proc() {
 		code = cmd_g2p_train(args[1:])
 	case "g2p-eval":
 		code = cmd_g2p_eval(args[1:])
+	case "prepare":
+		code = cmd_prepare(args[1:])
+	case "dataset-info":
+		code = cmd_dataset_info(args[1:])
 	case:
 		fmt.eprintfln("skald: unknown command %q", args[0])
 		fmt.eprint(USAGE)
@@ -304,4 +318,155 @@ cmd_g2p_eval :: proc(args: []string) -> int {
 
 report_scores :: proc(split: string, s: text.G2P_Scores) {
 	fmt.printfln("%s split, %d words: PER %.2f %%, WER %.2f %% (without stress: PER %.2f %%, WER %.2f %%)", split, s.words, 100 * s.per, 100 * s.wer, 100 * s.per_nostress, 100 * s.wer_nostress)
+}
+
+cmd_prepare :: proc(args: []string) -> int {
+	cfg := data.PREPARE_DEFAULT
+	cfg.progress = true
+	model := default_model()
+	out, mic := "", "mic1"
+	positional := make([dynamic]string, context.temp_allocator)
+	for i := 0; i < len(args); i += 1 {
+		value := i + 1 < len(args) ? args[i + 1] : ""
+		switch args[i] {
+		case "--out":
+			out = value
+			i += 1
+		case "--threads":
+			cfg.threads, _ = strconv.parse_int(value)
+			i += 1
+		case "--limit":
+			cfg.limit, _ = strconv.parse_int(value)
+			i += 1
+		case "--mic":
+			mic = value
+			i += 1
+		case "--model":
+			model = value
+			i += 1
+		case "--fresh":
+			cfg.fresh = true
+		case:
+			if strings.has_prefix(args[i], "--") {
+				fmt.eprintfln("skald prepare: unknown option %q", args[i])
+				return 2
+			}
+			append(&positional, args[i])
+		}
+	}
+	if len(positional) == 0 {
+		fmt.eprintln("skald prepare: name a dataset: ljspeech, vctk, libritts-r SUBSET or user DIR SPEAKER")
+		return 2
+	}
+
+	// the sources and the default output name
+	list: data.Source_List
+	found, listed := false, false
+	name, src_dir := "", ""
+	switch positional[0] {
+	case "ljspeech":
+		src_dir, found = data.ljspeech_dir(context.temp_allocator)
+		if found {
+			list, listed = data.list_ljspeech(src_dir)
+		}
+		name = "ljspeech"
+	case "vctk":
+		src_dir, found = data.vctk_dir(context.temp_allocator)
+		if found {
+			list, listed = data.list_vctk(src_dir, mic)
+		}
+		name = mic == "mic1" ? "vctk" : fmt.tprintf("vctk-%s", mic)
+	case "libritts-r":
+		if len(positional) < 2 {
+			fmt.eprintln("skald prepare libritts-r: name the subset, for example dev-clean")
+			return 2
+		}
+		src_dir, found = data.libritts_r_dir(positional[1], context.temp_allocator)
+		if found {
+			list, listed = data.list_libritts_r(src_dir)
+		}
+		name = fmt.tprintf("libritts-r-%s", positional[1])
+	case "user":
+		if len(positional) < 3 {
+			fmt.eprintln("skald prepare user: give the folder and the speaker name")
+			return 2
+		}
+		src_dir, found = positional[1], os.is_dir(positional[1])
+		if found {
+			list, listed = data.list_user_recordings(positional[1], positional[2])
+		}
+		name = fmt.tprintf("user-%s", positional[2])
+	case:
+		fmt.eprintfln("skald prepare: unknown dataset %q", positional[0])
+		return 2
+	}
+	if !found || !listed {
+		fmt.eprintfln("skald prepare: no %s utterances found at %s (see README, Data)", positional[0], src_dir)
+		return 1
+	}
+	defer data.source_list_destroy(&list)
+	if out == "" {
+		out, _ = data.prepared_dir(name, context.temp_allocator)
+	}
+
+	lex, ok := load_lexicon()
+	if !ok {
+		return 1
+	}
+	defer text.lexicon_destroy(&lex)
+	fe := text.Frontend{lexicon = &lex}
+	m, _, model_ok := text.g2p_load(model)
+	if model_ok {
+		fe.g2p = &m
+	} else {
+		fmt.printfln("no G2P model at %s: utterances with words outside CMUdict are left out", model)
+	}
+	defer if model_ok {
+		text.g2p_model_free(&m)
+	}
+	fmt.printfln("preparing %d utterances from %s into %s", cfg.limit > 0 ? min(cfg.limit, len(list.sources)) : len(list.sources), src_dir, out)
+	r, rok := data.prepare(&list, out, fe, cfg)
+	if !rok {
+		fmt.eprintfln("skald prepare: failed in %s (another preparation with other settings? use --fresh)", out)
+		return 1
+	}
+	fmt.printfln(
+		"%d of %d utterances prepared (%.2f h); left out: %d unreadable or too short, %d without pronunciation; %d words from the G2P model; %d of %d shards from an earlier run; %.0f s",
+		r.prepared,
+		r.utterances,
+		r.hours,
+		r.skipped_audio,
+		r.skipped_text,
+		r.g2p_words,
+		r.shards_reused,
+		r.shards,
+		r.seconds,
+	)
+	return 0
+}
+
+cmd_dataset_info :: proc(args: []string) -> int {
+	if len(args) != 1 {
+		fmt.eprintln("skald dataset-info: give the folder of a prepared dataset")
+		return 2
+	}
+	ds, ok := data.dataset_open(args[0])
+	if !ok {
+		fmt.eprintfln("skald dataset-info: no complete preparation in %s", args[0])
+		return 1
+	}
+	defer data.dataset_close(&ds)
+	all := make([]int, len(ds.utterances), context.temp_allocator)
+	frames_max := 0
+	for &v, i in all {
+		v = i
+		frames_max = max(frames_max, ds.utterances[i].frames)
+	}
+	st := data.dataset_stats(&ds, all)
+	fmt.printfln("%s", ds.settings)
+	fmt.printfln("%d utterances, %.2f h, %d speakers; left out: %d (audio), %d (text)", len(ds.utterances), data.dataset_hours(&ds), len(ds.speakers), ds.skipped[.Audio], ds.skipped[.Text])
+	fmt.printfln("frames: %d in total, longest utterance %d", st.frames, frames_max)
+	fmt.printfln("F0: mean %.1f Hz, std %.1f Hz over %d voiced frames (%.1f %%)", st.f0_mean, st.f0_std, st.voiced, 100 * f64(st.voiced) / f64(max(st.frames, 1)))
+	fmt.printfln("energy: mean %.3f, std %.3f", st.energy_mean, st.energy_std)
+	return 0
 }

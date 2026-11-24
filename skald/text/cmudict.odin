@@ -109,6 +109,38 @@ parse_cmudict :: proc(content: string, allocator := context.allocator) -> (lex: 
 	return lex, true
 }
 
+// An empty lexicon, for words added with lexicon_add.
+lexicon_make :: proc(allocator := context.allocator) -> Lexicon {
+	return Lexicon {
+		entries = make(map[string]Lexicon_Entry, allocator = allocator),
+		words = make([dynamic]string, allocator),
+		prons = make([dynamic]Pron_Span, allocator),
+		phones = make([dynamic]u8, allocator),
+		allocator = allocator,
+	}
+}
+
+// Adds a word (lowercased) with one pronunciation; false if the word is
+// already in the lexicon or the pronunciation is empty. Adding may move the
+// phonemes: slices returned by earlier lookups become invalid.
+lexicon_add :: proc(lex: ^Lexicon, word: string, phones: []u8) -> bool {
+	context.allocator = lex.allocator
+	if len(phones) == 0 {
+		return false
+	}
+	key := strings.to_lower(word, context.temp_allocator)
+	defer delete(key, context.temp_allocator)
+	if key in lex.entries {
+		return false
+	}
+	owned := strings.clone(key)
+	append(&lex.words, owned)
+	lex.entries[owned] = Lexicon_Entry{first = i32(len(lex.prons)), count = 1}
+	append(&lex.prons, Pron_Span{offset = i32(len(lex.phones)), length = i32(len(phones))})
+	append(&lex.phones, ..phones)
+	return true
+}
+
 lexicon_destroy :: proc(lex: ^Lexicon) {
 	context.allocator = lex.allocator
 	for w in lex.words {

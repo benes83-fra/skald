@@ -1,14 +1,18 @@
 /*
-Datasets: where they live on disk (and, from work package S4 on, preparation,
-feature caches and batching).
+Datasets: where they live on disk, their preparation into a feature store,
+and batching for training (guide: docs/data_guide.md).
 
 All datasets sit under one data root: the folder named by the environment
 variable SKALD_DATA, or `data` in the working directory when it is unset.
 Datasets are large, so the root is best kept outside synced folders
 (OneDrive, Dropbox, iCloud). Expected layout, as the archives unpack:
 
+    <root>/LJSpeech-1.1/metadata.csv, wavs/<id>.wav
+    <root>/VCTK-Corpus-0.92/txt/, wav48_silence_trimmed/
     <root>/LibriTTS_R/dev-clean/<speaker>/<chapter>/<utterance>.wav
     <root>/cmudict/cmudict.dict        (cmusphinx/cmudict, with its LICENSE)
+
+Prepared datasets go to <root>/prepared/<name>.
 */
 package data
 
@@ -33,6 +37,34 @@ libritts_r_dir :: proc(subset: string, allocator := context.allocator) -> (dir: 
 	root := data_root(context.temp_allocator)
 	defer delete(root, context.temp_allocator)
 	dir, _ = filepath.join({root, "LibriTTS_R", subset}, allocator)
+	return dir, os.is_dir(dir)
+}
+
+// <root>/LJSpeech-1.1, and whether that folder exists.
+ljspeech_dir :: proc(allocator := context.allocator) -> (dir: string, ok: bool) {
+	return root_dir({"LJSpeech-1.1"}, allocator)
+}
+
+// <root>/VCTK-Corpus-0.92, and whether that folder exists.
+vctk_dir :: proc(allocator := context.allocator) -> (dir: string, ok: bool) {
+	return root_dir({"VCTK-Corpus-0.92"}, allocator)
+}
+
+// <root>/prepared/<name>, the default output folder of a preparation, and
+// whether it exists.
+prepared_dir :: proc(name: string, allocator := context.allocator) -> (dir: string, ok: bool) {
+	return root_dir({"prepared", name}, allocator)
+}
+
+@(private)
+root_dir :: proc(parts: []string, allocator := context.allocator) -> (dir: string, ok: bool) {
+	root := data_root(context.temp_allocator)
+	defer delete(root, context.temp_allocator)
+	all := make([dynamic]string, context.temp_allocator)
+	defer delete(all)
+	append(&all, root)
+	append(&all, ..parts)
+	dir, _ = filepath.join(all[:], allocator)
 	return dir, os.is_dir(dir)
 }
 

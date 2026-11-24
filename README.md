@@ -2,7 +2,7 @@
 
 Voice cloning in Odin: text-to-speech models trained from scratch with [wotan](https://github.com/benes83-fra/wotan), cloned to a new voice from minutes of consented recordings. [SPEC.md](SPEC.md) describes the plan and its work packages.
 
-So far skald has its audio layer (WAV reading and writing, FLAC and MP3 decoding, resampling, loudness normalisation, silence trimming; [docs/audio_guide.md](docs/audio_guide.md)), its signal processing (FFT, STFT, log-mel features, F0 by pYIN, Griffin-Lim, DTW and mel-cepstral distortion; [docs/dsp_guide.md](docs/dsp_guide.md)), and its English text front end (normalisation, CMUdict, a transformer G2P model trained with wotan; [docs/text_guide.md](docs/text_guide.md)). The command-line tool can train and evaluate the G2P model and convert text to phonemes.
+So far skald has its audio layer (WAV reading and writing, FLAC and MP3 decoding, resampling, loudness normalisation, silence trimming; [docs/audio_guide.md](docs/audio_guide.md)), its signal processing (FFT, STFT, log-mel features, F0 by pYIN, Griffin-Lim, DTW and mel-cepstral distortion; [docs/dsp_guide.md](docs/dsp_guide.md)), its English text front end (normalisation, CMUdict, a transformer G2P model trained with wotan; [docs/text_guide.md](docs/text_guide.md)), and its data pipeline (dataset preparation into a feature store, splits and length-bucketed batches; [docs/data_guide.md](docs/data_guide.md)). The command-line tool can train and evaluate the G2P model, convert text to phonemes and prepare datasets.
 
 ## Requirements
 
@@ -45,6 +45,8 @@ To type-check for another platform: `odin check tests -target:darwin_arm64` (or 
 skald phonemize "Dr. Smith paid $5.50."   # text to phonemes (CMUdict, then the G2P model)
 skald g2p-train                           # train the G2P model; resumes a checkpoint in the run folder
 skald g2p-eval --split test               # phoneme and word error rates of the G2P model
+skald prepare ljspeech                    # prepare a dataset into <data root>/prepared/ljspeech; resumes
+skald dataset-info <folder>               # summary of a prepared dataset
 ```
 
 `skald --help` lists the options. Training uses the GPU when one is available.
@@ -55,12 +57,15 @@ Datasets live under one data root: the folder named by the environment variable 
 
 | Dataset | Licence | Download | Expected path |
 |---|---|---|---|
+| LJSpeech 1.1 (2.6 GB packed, 3.6 GB unpacked; 13,100 clips, 24 h, one speaker, 22.05 kHz WAV) | public domain | [keithito.com/LJ-Speech-Dataset](https://keithito.com/LJ-Speech-Dataset/) `LJSpeech-1.1.tar.bz2` | `<root>/LJSpeech-1.1/` |
 | LibriTTS-R dev-clean (1.3 GB packed, 24 kHz WAV) | CC BY 4.0 | [openslr.org/141](https://www.openslr.org/141/) `dev_clean.tar.gz` | `<root>/LibriTTS_R/dev-clean/` |
+| LibriTTS-R train-clean-100 (8.1 GB packed, 54 h, 247 speakers), train-clean-360 (29 GB) | CC BY 4.0 | [openslr.org/141](https://www.openslr.org/141/) `train_clean_100.tar.gz`, `train_clean_360.tar.gz` | `<root>/LibriTTS_R/train-clean-100/` and so on |
+| VCTK 0.92 (about 11 GB packed; 110 speakers, 48 kHz FLAC) | CC BY 4.0 | [datashare.ed.ac.uk/handle/10283/3443](https://datashare.ed.ac.uk/handle/10283/3443) `VCTK-Corpus-0.92.zip` | unzipped into `<root>/VCTK-Corpus-0.92/` (holding `txt/` and `wav48_silence_trimmed/`) |
 | CMU Pronouncing Dictionary (3.6 MB) | BSD-style | `cmudict.dict` and `LICENSE` from [cmusphinx/cmudict](https://github.com/cmusphinx/cmudict) (tested with commit 74790861) | `<root>/cmudict/cmudict.dict` |
 
-Training runs write to `<root>/runs/` (for example `<root>/runs/g2p`).
+Only LJSpeech, LibriTTS-R dev-clean and CMUdict are needed so far; the larger sets come with the work packages that train on them. `skald prepare` writes prepared datasets to `<root>/prepared/` (LJSpeech takes about 3 GB there), training runs write to `<root>/runs/` (for example `<root>/runs/g2p`).
 
-`data_tests` also reads files derived from the datasets under `<root>/derived/`; `python tools/ref/audio_data_ref.py <root>` and `python tools/ref/dsp_data_ref.py <root>` write them (see the scripts).
+`data_tests` also reads files derived from the datasets under `<root>/derived/`; `python tools/ref/audio_data_ref.py <root>` and `python tools/ref/dsp_data_ref.py <root>` write them (see the scripts). The preparation tests also need the trained G2P model (`<root>/runs/g2p/g2p.bin`, from `skald g2p-train`) and the full LJSpeech preparation (`skald prepare ljspeech`).
 
 ## Layout
 
@@ -71,7 +76,7 @@ Training runs write to `<root>/runs/` (for example `<root>/runs/g2p`).
 | `tests/` | CPU tests, one program; `tests/common/` holds code shared with the GPU tests |
 | `gpu_tests/` | GPU tests, a separate program because only it links wgpu-native |
 | `data_tests/` | tests on real datasets, a separate program because CI has no datasets |
-| `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md), [text](docs/text_guide.md)) |
+| `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md), [text](docs/text_guide.md), [data](docs/data_guide.md)) |
 | `tools/ref/` | Python scripts that compute reference values for the tests (development only; plain `python` with torch 2.1.0) |
 | `wotan/` | the wotan submodule |
 
@@ -100,11 +105,15 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `tests` | `g2p_metrics_test` | edit distance with and without stress |
 | `tests` | `g2p_parity_test` | the G2P transformer equals a PyTorch copy with the same weights: loss (exact), every gradient (4e-14), the first 60 of 150 Adam steps (1e-12) and the greedy decoding afterwards |
 | `tests` | `g2p_resume_test` | training resumed from a checkpoint (with dropout) ends with bit-identical parameters; the model file round-trips |
+| `tests` | `data_pipeline_test` | generated recordings (four sample rates, mono and stereo) are prepared; the stored log-mel, F0 and energy equal the S2 features computed again; a too-short clip and an unknown word are left out with their reason; a preparation stopped after one shard and resumed writes identical files; other settings in the same folder are refused; batches hold every utterance once, masks exactly on the real frames, zero padding |
+| `tests` | `data_split_test` | utterance and speaker splits (speakers never on both sides), epoch plans (deterministic, every kept utterance once, within the batch limits, under 10 % padding) |
 | `gpu_tests` | `gpu_mlp_training_test` | the same steps on the GPU agree with torch to 1e-5 (the GPU computes in f32), with no CPU fallback |
 | `gpu_tests` | `gpu_g2p_parity_test` | the G2P parity run on the GPU agrees with torch to f32 precision (loss, gradient norms, the first 30 training losses), with no CPU fallback |
 | `data_tests` | `libritts_audio_test` | on three LibriTTS-R dev-clean utterances: WAV samples equal soundfile's; resampling to 16 and 44.1 kHz equals scipy; loudness equals pyloudnorm; trim and split equal librosa |
 | `data_tests` | `flac_mp3_decode_test` | the same utterances, written as FLAC and MP3 by soundfile: the FLAC decodes to exactly the original WAV samples; the MP3 has soundfile's length, samples within 1e-4 and energy within 1e-5 of soundfile's decode |
 | `data_tests` | `dsp_speech_test` | on the same utterances: pYIN agrees with `librosa.pyin` on at least 98 % of voicing decisions and within 1 % on F0; log-mel equals librosa's (1e-10 relative); 32 Griffin-Lim iterations reach librosa's spectral convergence, and the MCD-DTW to the original equals the reference |
 | `data_tests` | `cmudict_test` | the real CMUdict loads (over 120,000 words), known words have their pronunciations, the train/dev/test split has its 93/2/5 % shares, and a sentence converts fully |
+| `data_tests` | `ljspeech_prepare_test` | LJSpeech lists 13,100 utterances; preparing the first 48 stores exactly the S2 features of each WAV file, stopped after one shard and resumed gives identical files, batches have exact masks; the full preparation in `<root>/prepared/ljspeech` (`skald prepare ljspeech`) accounts for all 13,100 utterances and a sample of them equals the S2 features |
+| `data_tests` | `libritts_prepare_test` | LibriTTS-R dev-clean lists its utterances and 40 speakers; every 100th utterance is prepared with exactly the S2 features; the speaker split keeps speakers apart |
 
 Reference values come from [tools/ref/mlp_step.py](tools/ref/mlp_step.py), [tools/ref/audio_ref.py](tools/ref/audio_ref.py) (which also writes the WAV fixtures in `tests/data/audio/`), [tools/ref/dsp_ref.py](tools/ref/dsp_ref.py), [tools/ref/g2p_ref.py](tools/ref/g2p_ref.py), and, for `data_tests`, [tools/ref/audio_data_ref.py](tools/ref/audio_data_ref.py) and [tools/ref/dsp_data_ref.py](tools/ref/dsp_data_ref.py).

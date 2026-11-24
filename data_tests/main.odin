@@ -52,6 +52,10 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	cmudict_test()
 	free_all(context.temp_allocator)
+	ljspeech_prepare_test()
+	free_all(context.temp_allocator)
+	libritts_prepare_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)

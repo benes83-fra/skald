@@ -4,16 +4,49 @@ import "core:strings"
 
 // Text to the symbol ids of the acoustic model (see SYMBOL_* in
 // phonemes.odin): normalise, look every word up in the lexicon (its first
-// pronunciation), and pronounce the remaining words with the G2P model.
+// pronunciation), then in the extra lexicon, and pronounce the remaining
+// words with the G2P model.
 Frontend :: struct {
 	lexicon: ^Lexicon,
-	g2p:     ^G2P_Model, // nil: words outside the lexicon make the conversion fail
+	extra:   ^Lexicon, // optional: more words, for example G2P pronunciations made in advance
+	g2p:     ^G2P_Model, // nil: words in neither lexicon make the conversion fail
 }
 
 // Where a word's pronunciation came from.
 Pron_Source :: enum u8 {
 	Lexicon,
 	G2P,
+	Extra,
+}
+
+// The distinct normalised words of `input` that are in neither lexicon of
+// `fe`, in order of first appearance (strings allocated).
+unknown_words :: proc(fe: Frontend, input: string, allocator := context.allocator) -> [dynamic]string {
+	normalized := normalize(input, context.temp_allocator)
+	defer delete(normalized, context.temp_allocator)
+	fields := strings.fields(normalized, context.temp_allocator)
+	defer delete(fields, context.temp_allocator)
+	out := make([dynamic]string, allocator)
+	outer: for f in fields {
+		if len(f) == 1 {
+			if _, is_punct := punctuation_symbol(f[0]); is_punct {
+				continue
+			}
+		}
+		if _, found := lexicon_lookup(fe.lexicon, f); found {
+			continue
+		}
+		if _, found := extra_lookup(fe, f); found {
+			continue
+		}
+		for w in out {
+			if w == f {
+				continue outer
+			}
+		}
+		append(&out, strings.clone(f, allocator))
+	}
+	return out
 }
 
 // One normalised token: a word with its pronunciation, or a punctuation mark.
@@ -66,6 +99,8 @@ text_to_symbols :: proc(fe: Frontend, input: string, allocator := context.alloca
 		}
 		if p, found := lexicon_lookup(fe.lexicon, f); found {
 			append(&tokens, Front_Token{word = f, phones = p, source = .Lexicon})
+		} else if p2, found2 := extra_lookup(fe, f); found2 {
+			append(&tokens, Front_Token{word = f, phones = p2, source = .Extra})
 		} else {
 			append(&unknown, f)
 			append(&unknown_at, len(tokens))
@@ -106,6 +141,14 @@ text_to_symbols :: proc(fe: Frontend, input: string, allocator := context.alloca
 	}
 	r.symbols = symbols[:]
 	return r, true
+}
+
+@(private)
+extra_lookup :: proc(fe: Frontend, word: string) -> (pron: []u8, ok: bool) {
+	if fe.extra == nil {
+		return nil, false
+	}
+	return lexicon_lookup(fe.extra, word)
 }
 
 // The symbols as readable text: phonemes separated by spaces, " | " for a
