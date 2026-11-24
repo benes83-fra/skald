@@ -236,7 +236,7 @@ GPU (RTX 3060 Laptop GPU, 6 GB), at the largest batch that fits:
 |---|---|---|---|
 | FastSpeech 2 | 15.0 M, batch 16, 15,400 frames/s | 34.7 M, batch 8, 8,900 frames/s | 85.3 M, batch 4, 5,200 frames/s |
 | Vocos GAN step, 16384-sample segments | batch 8, 1.04 s | published size, batch 8, 1.11 s | batch 8, 1.18 s |
-| Speaker encoder | LSTM 256 at 64 × 10, 1.09 s | LSTM 512 at 16 × 10, 1.08 s | LSTM 768 at 8 × 10, 2.0 s |
+| Speaker encoder | LSTM 256 at 64 × 10, 0.97 s | LSTM 512 at 32 × 10, 2.03 s | LSTM 768 at 16 × 10, 2.34 s |
 
 - None of the models fits its published batch on 6 GB, except the speaker encoder at its small (Real-Time-Voice-Cloning) size.
 - The CPU is 9–22 times slower.
@@ -247,7 +247,7 @@ Scaled to the published amounts of data:
 |---|---|
 | S6 (FastSpeech 2, 160k × 48 utterances) | 6.1 days at the base size |
 | S7 (Vocos) | 3.9 days per 300k steps; the published 1M steps would take 12.9 days at batch 8 |
-| S8 (speaker encoder) | 30 hours per 100k steps |
+| S8 (speaker encoder) | 27 hours per 100k steps |
 | S9 (AdaSpeech pre-training amount) | 7.6 days at the base size |
 
 Proposed decisions:
@@ -256,9 +256,9 @@ Proposed decisions:
 - the Real-Time-Voice-Cloning speaker encoder at 64 × 10;
 - LibriTTS-R train-clean-100 plus train-clean-360 (245 h, 1,151 speakers) for S8 and S9.
 
-The long runs come to about 20–24 GPU-days, so zero-shot stays in the plan.
+The long runs come to about 20–24 GPU-days (480–580 hours), so zero-shot stays in the plan. They run in sessions: each training command resumes from its checkpoint (as in S3), and a `--hours N` limit makes it stop cleanly. At 8 hours a day that is about 2–2.5 months.
 
-Found along the way: a large GPU LSTM job (32 or 16 speakers × 10 utterances at hidden size 512 or 768) runs past the Windows GPU timeout, and the device is lost. That is a wotan follow-up; it does not affect the chosen size.
+Found along the way: large GPU LSTM steps ran past Windows' 2-second GPU timeout and lost the device (`docs/wotan_tickets/gpu_lstm_device_lost.md`). wotan d676085 fixed it by running recurrent passes in blocks of time steps, and skald now uses that commit. The larger speaker encoders are still limited by the memory the LSTM saves for backward.
 
 **S6. Single-speaker TTS with Griffin-Lim (L) → milestone M1**
 Aligner (phoneme/mel attention with diagonal prior, forward-sum loss via W6, MAS hard durations), FastSpeech 2–style acoustic model (phoneme encoder, duration/pitch/energy predictors, length regulator via W5, mel decoder), masked losses, training on LJSpeech, synthesis via Griffin-Lim.
