@@ -68,6 +68,11 @@ jobs:
         shell: bash
         run: odin build data_tests -out:build/data_tests${{ matrix.exe }}
 
+      # the S5 timing program: built only, it needs the prepared LJSpeech
+      - name: Build the throughput program
+        shell: bash
+        run: odin build throughput -out:build/throughput${{ matrix.exe }}
+
       # CI runners have no GPU: the suite builds, links wgpu-native and prints SKIP
       - name: GPU tests
         shell: bash

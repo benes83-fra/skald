@@ -1,6 +1,6 @@
 # Skald: voice cloning in Odin on wotan
 
-Status (2026-11-24): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally. Working name "skald" (Norse court poet), changeable.
+Status (2026-11-24): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is measured, and its decision record awaits confirmation. Working name "skald" (Norse court poet), changeable.
 
 ## 1. Goal
 
@@ -225,6 +225,40 @@ Differs from the plan: VCTK is not downloaded yet, so `prepare_vctk` has not run
 **S5. Throughput gate (S, decision point)**
 Using W7 results, time real training steps of the planned models at three sizes on the developer's hardware (CPU and GPU, each OS where available). Estimate wall-clock to convergence from published step counts.
 Output: a decision record fixing model sizes and dataset subsets (for example LibriTTS-R `train-clean-100`, 54 h, 247 speakers, versus the full 585 h). If even the smallest configuration is out of reach, the fallback is single-speaker plus adaptation only (S6, S7, S10), skipping zero-shot (S8, S9).
+
+**Measured** (2026-11-24); decisions proposed in `docs/decisions/s5_throughput.md`.
+
+The program is `throughput/`. It times full training steps of FastSpeech 2, the Vocos GAN step and the LSTM speaker encoder at three sizes, built from wotan layers. FastSpeech 2 runs on real LJSpeech batches from the S4 store.
+
+GPU (RTX 3060 Laptop GPU, 6 GB), at the largest batch that fits:
+
+| Model | small | base | large |
+|---|---|---|---|
+| FastSpeech 2 | 15.0 M, batch 16, 15,400 frames/s | 34.7 M, batch 8, 8,900 frames/s | 85.3 M, batch 4, 5,200 frames/s |
+| Vocos GAN step, 16384-sample segments | batch 8, 1.04 s | published size, batch 8, 1.11 s | batch 8, 1.18 s |
+| Speaker encoder | LSTM 256 at 64 × 10, 1.09 s | LSTM 512 at 16 × 10, 1.08 s | LSTM 768 at 8 × 10, 2.0 s |
+
+- None of the models fits its published batch on 6 GB, except the speaker encoder at its small (Real-Time-Voice-Cloning) size.
+- The CPU is 9–22 times slower.
+
+Scaled to the published amounts of data:
+
+| Work package | Estimate |
+|---|---|
+| S6 (FastSpeech 2, 160k × 48 utterances) | 6.1 days at the base size |
+| S7 (Vocos) | 3.9 days per 300k steps; the published 1M steps would take 12.9 days at batch 8 |
+| S8 (speaker encoder) | 30 hours per 100k steps |
+| S9 (AdaSpeech pre-training amount) | 7.6 days at the base size |
+
+Proposed decisions:
+- base FastSpeech 2 for S6 and S9, with frame-budget batches;
+- Vocos at the published size, batch 8, for 300k–500k steps, with the HiFi-GAN fallback if quality stalls;
+- the Real-Time-Voice-Cloning speaker encoder at 64 × 10;
+- LibriTTS-R train-clean-100 plus train-clean-360 (245 h, 1,151 speakers) for S8 and S9.
+
+The long runs come to about 20–24 GPU-days, so zero-shot stays in the plan.
+
+Found along the way: a large GPU LSTM job (32 or 16 speakers × 10 utterances at hidden size 512 or 768) runs past the Windows GPU timeout, and the device is lost. That is a wotan follow-up; it does not affect the chosen size.
 
 **S6. Single-speaker TTS with Griffin-Lim (L) → milestone M1**
 Aligner (phoneme/mel attention with diagonal prior, forward-sum loss via W6, MAS hard durations), FastSpeech 2–style acoustic model (phoneme encoder, duration/pitch/energy predictors, length regulator via W5, mel decoder), masked losses, training on LJSpeech, synthesis via Griffin-Lim.

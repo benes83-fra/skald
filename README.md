@@ -76,6 +76,7 @@ Only LJSpeech, LibriTTS-R dev-clean and CMUdict are needed so far; the larger se
 | `tests/` | CPU tests, one program; `tests/common/` holds code shared with the GPU tests |
 | `gpu_tests/` | GPU tests, a separate program because only it links wgpu-native |
 | `data_tests/` | tests on real datasets, a separate program because CI has no datasets |
+| `throughput/` | the S5 timing program: training steps of the planned models at three sizes (`odin run throughput -o:speed -- fs2 base gpu`); results in [docs/decisions/s5_throughput.md](docs/decisions/s5_throughput.md) |
 | `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md), [text](docs/text_guide.md), [data](docs/data_guide.md)) |
 | `tools/ref/` | Python scripts that compute reference values for the tests (development only; plain `python` with torch 2.1.0) |
 | `wotan/` | the wotan submodule |
