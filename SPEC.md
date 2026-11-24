@@ -1,0 +1,317 @@
+# Skald: voice cloning in Odin on wotan
+
+Status (2026-11-24): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally. Working name "skald" (Norse court poet), changeable.
+
+## 1. Goal
+
+A command-line tool and library, written in Odin, that
+
+1. trains text-to-speech models from scratch with **wotan** as the training backbone (autograd, layers, optimizers, WebGPU backend),
+2. clones a voice: given 5–30 minutes of consented recordings of a target speaker, produces a model that speaks arbitrary English text in that voice,
+3. optionally does zero-shot cloning from a short reference clip (lower quality, same models),
+4. runs on Windows, macOS (Intel and Apple Silicon) and Linux, on CPU everywhere and on GPU wherever WebGPU has an adapter.
+
+### Non-goals (for this spec)
+
+- Speech recognition. Training transcripts come from the user or from the recording mode (WP S10), not from an ASR model.
+- Languages other than English. The text front end has a language interface so others can be added later.
+- Using pretrained third-party weights at runtime. Every model is trained by skald on openly licensed data; pretrained models may only be used at development time as validation references.
+- Real-time streaming synthesis. Batch synthesis comes first; streaming is listed as a later extension.
+
+### Dependencies
+
+| Dependency | Why it is needed | Where used |
+|---|---|---|
+| Odin compiler + `core:` | language | everywhere |
+| wotan (git submodule, pinned commit) | tensors, autograd, layers, optimizers, GPU | training and inference |
+| `vendor:wgpu` (already used by wotan) | GPU training/inference; Metal on macOS, Vulkan on Linux, D3D12/Vulkan on Windows | optional at runtime: CPU fallback when no adapter |
+| `vendor:miniaudio` (ships with Odin) | decode FLAC/MP3 datasets, microphone recording, playback | isolated in one package (`skald/audio_device`, `skald/audio_decode`); WAV works without it |
+
+Nothing else at runtime. Python (NumPy, SciPy, librosa, torch, torchaudio) is used only at development time to produce reference values for tests, exactly as in wotan.
+Note: on Linux and macOS, `vendor:miniaudio` needs its C library built once (`make -C vendor/miniaudio/src`); the build docs and CI must cover this.
+
+## 2. Architecture
+
+Pipeline (TTS with speaker conditioning, FastSpeech 2–style acoustic model, Vocos-style vocoder):
+
+```
+text ─► normaliser ─► G2P (CMUdict + trained G2P model) ─► phoneme IDs
+                                                              │
+reference audio ─► speaker encoder (GE2E d-vector) ──────────►│ speaker embedding
+                                                              ▼
+            acoustic model: phoneme encoder → variance adaptor (duration, pitch, energy)
+                            → length regulator → mel decoder     ──► log-mel (100 bins, 24 kHz, hop 256)
+                                                                        │
+                                                    vocoder (Vocos: ConvNeXt → STFT mag/phase → iSTFT)
+                                                                        ▼
+                                                              waveform ─► watermark ─► WAV
+```
+
+Training-only components:
+
+- **Aligner**: an attention between phonemes and mel frames with a diagonal prior, trained with a forward-sum (CTC-style) loss, then hard alignments by monotonic alignment search (MAS, a dynamic programme in plain Odin). This gives phoneme durations without an external forced aligner.
+- **Vocoder discriminators**: multi-period (MPD) and multi-resolution spectrogram (MRD) discriminators, with feature-matching, least-squares GAN and mel L1 losses.
+
+### Why these choices
+
+- **Text-to-speech rather than speech-to-speech conversion.** Good voice conversion needs a speaker-independent content encoder, which in practice means a large self-supervised model (HuBERT/WavLM class). Training one from scratch is out of reach for this backbone. TTS needs only transcripts, which the recording mode supplies. Conversion stays a later extension that can reuse the speaker encoder and vocoder.
+- **Non-autoregressive acoustic model (FastSpeech 2 style).** It trains stably, is fast at inference and fits wotan's existing blocks (transformer encoder, conv1d, layer norm). Autoregressive or diffusion models need far more compute.
+- **Vocos rather than HiFi-GAN.** Vocos runs at frame rate (one STFT frame per mel frame) and has no deep stack of transposed-convolution upsampling, so fewer and larger ops. wotan's GPU path costs about 1.35 µs of encoding per kernel launch, so fewer, larger launches suit it better. Vocos is also cheaper on CPU at inference. HiFi-GAN stays as a fallback if Vocos quality is not reached (WP S7 decision point).
+- **Cloning by adaptation, with zero-shot as a bonus.** Fine-tuning a speaker-conditioned base model on minutes of target audio gives far better similarity than zero-shot embedding alone, at modest compute. Both use the same models.
+- **24 kHz, 100 mel bins, n_fft 1024, hop 256** (about 94 frames per second). This matches LibriTTS-R and the published Vocos 24 kHz configuration, so the reference comparisons are like for like.
+
+## 3. What wotan provides and what is missing
+
+Present before this project (checked in the wotan source, 2026-11-22):
+
+- Tensors: f64 on the host, f32 on the device, rank ≤ 4 (`shape: [4]int`), autograd, graph scopes.
+- `tensor_conv1d` (channels-last `[B, T, C]`, dilation, asymmetric padding, with GPU kernel); `tensor_conv2d`.
+- Transformer encoder/decoder blocks, multi-head and masked attention, flash attention, layer/RMS norm, LSTM/GRU (GPU kernels), embedding, dropout, GELU/leaky ReLU/tanh/sigmoid/softplus/exp/log/sqrt.
+- AdamW with warmup/cosine schedules, `clip_grad_norm`, GAN scaffolding (`nn/gan.odin`), checkpoint persistence (`nn/persistence.odin`).
+- Portable SIMD in `linalg` with an AVX2 path gated on `ODIN_ARCH == .amd64`, so arm64 builds take the portable path.
+
+The gaps skald needed were general tensor features, so they went into **wotan** (library-API rule), each with CPU and GPU kernels, torch reference tests and guide updates. All are closed:
+
+| Gap | Needed for | Closed by |
+|---|---|---|
+| `abs`, `sin`, `cos`, `sign`, L1 loss, masked mean/sum | mel L1 loss, Vocos phase output, masked losses on padded batches | W1 |
+| conv1d **stride** and **groups** (depthwise) | STFT as a strided conv with a fixed DFT basis; ConvNeXt depthwise convs | W2 |
+| overlap-add (fold) | iSTFT in the Vocos head | W3 (`conv_transpose1d` only if the HiFi-GAN fallback is taken) |
+| conv2d with rectangular kernel and stride (`(k,1)`, `(s,1)`) | MPD and MRD discriminators | W4 |
+| gather / index-select along time with scatter-add backward | length regulator (expand phonemes by durations) | W5 |
+| slice and pad along time | random segment training for the vocoder, batch padding | W5 |
+| CTC / forward-sum loss | aligner training | W6 |
+| rank-4 shape limit | `[B, T, C]` with an extra head or period axis must fit in 4 dims | a layout rule, not an op: the W7 model sketches of FastSpeech 2, Vocos and the MPD/MRD discriminators all fit |
+
+Known wotan issues that may bite: constant-only graphs cannot be freed by `tensor_free_graph` (relevant for fixed DFT/mel bases; keep them outside graphs as plain constants), and f32 drift of parameters with zero gradient under Adam on the GPU (documented in the wotan GPU guide).
+
+## 4. Repository layout
+
+```
+skald/
+  wotan/                 git submodule, pinned
+  skald/
+    audio/               WAV read/write, resampling, loudness, trimming (pure Odin)
+    audio_decode/        FLAC/MP3 via vendor:miniaudio
+    audio_device/        mic recording and playback via vendor:miniaudio
+    dsp/                 FFT, STFT/iSTFT, mel filterbank, F0, DTW, MCD, Griffin-Lim
+    text/                normalisation, phoneme set, CMUdict, G2P model
+    data/                dataset preparation, feature cache, bucketing, batching
+    models/              aligner, acoustic, speaker encoder, vocoder, discriminators
+    train/               training loops, checkpoints, logging
+    infer/               synthesis pipeline, model bundle format
+    safety/              consent, watermark, metadata
+    eval/                objective metrics
+  cmd/skald/             CLI
+  tests/                 CPU tests (one entry point)
+  gpu_tests/             GPU tests (SKIP without adapter)
+  data_tests/            tests on real datasets (built in CI, run locally)
+  tools/ref/             Python scripts that produce reference values (dev only)
+  docs/
+```
+
+Builds run from the repo root with no extra flags: packages import wotan by relative path (`../wotan/wotan/tensor` from a top-level folder), as wotan's own examples do.
+
+## 5. Work packages
+
+Each WP is self-contained: it ends with code, tests, docs and an acceptance check, and leaves the tool in a working state. Sizes: S ≈ days, M ≈ 1–2 weeks, L ≈ several weeks (wall-clock training time excluded).
+
+Conventions for every WP:
+
+- Validation against an outside reference (NumPy/SciPy, librosa, torch/torchaudio, or the published reference implementation of a model, run with the same weights). Tolerances are stated in the test.
+- Real data stays real: a missing dataset is a counted test failure, never mocked.
+- Docs describe current behaviour for newcomers.
+- Training runs are reproducible from a fixed seed and a config file stored with the checkpoint.
+
+### Part W: wotan extensions (in the wotan repo, under wotan's own rules)
+
+All seven are done (2026-11-22/23). Each entry below keeps the original plan and adds a **Done** paragraph: what was built, how it was validated, the wotan commit, and where the result differs from the plan. The wotan guides (`tensor_guide.md`, `gpu_guide.md`) describe the APIs; `test_catalog.md` lists the tests.
+
+**W1. Elementwise ops and masked reductions (S)**
+`tensor_abs`, `tensor_sin`, `tensor_cos`, `tensor_sign`, `tensor_l1_loss`, `tensor_masked_mean`/`sum` (mask as a `[B, T]` constant). CPU and GPU kernels.
+Accept: forward and gradients match torch to 1e-12 (CPU) and 1e-5 (GPU) on random inputs, including the non-differentiable point of `abs` (torch convention: gradient 0).
+**Done** (commit 88f6a1e). Ops `.Abs`, `.Sin`, `.Cos`, `.Sign`, `.L1Loss` and `.MaskedSum` (behind `tensor_masked_sum` and `tensor_masked_mean`; the mask is a `[]f64` of weights), plus `sequence_mask(lengths, T)`. `math_ops_reference_test` matches torch to about 1e-16; the GPU agrees with the CPU to f32 precision.
+
+**W2. Strided and grouped conv1d (M)**
+Add `stride` and `groups` to `tensor_conv1d` and `Conv1dLayer`; GPU im2col kernel updated.
+Accept: matches `torch.nn.functional.conv1d` (stride 1–4, groups 1 / C_in, dilation, padding) forward and backward; a strided conv with a fixed DFT basis reproduces `torch.stft` (centred, Hann window) magnitudes to 1e-10.
+Speed: A/B in `-o:speed`; stride-1 groups-1 must not get slower.
+**Done** (commit 51b8f4d). `tensor_conv1d` and `Conv1dLayer` take `stride` and `groups`; checkpoints store them. GPU: groups 1 runs through im2col with the stride, groups > 1 through direct grouped kernels. `conv1d_reference_test` matches torch conv1d to 1e-15 and `torch.stft` magnitudes to 5e-14. The stride-1, groups-1 A/B was neutral.
+
+**W3. Overlap-add / transposed conv1d (M)**
+`tensor_overlap_add` (frames `[B, F, n_fft]` → signal with hop and window-sum normalisation), and `tensor_conv_transpose1d` if the HiFi-GAN fallback is taken.
+Accept: overlap-add of an iDFT matches `torch.istft` to 1e-10; gradient check against torch.
+**Done** (commit 76b06bc; `start` added in W7). `tensor_overlap_add(frames [B, F, N], hop, window, center, length, start)` → `[B, L]`, with window-sum normalisation; `start` sets where the first frame begins (Vocos uses "same" padding, so its first frame starts before sample 0). `overlap_add_reference_test` matches `torch.istft` to 9e-16, `F.fold` exactly, and an STFT → iSTFT round trip to 3e-15. `tensor_conv_transpose1d` was not built: Vocos is the primary vocoder, so it is needed only if S7 falls back to HiFi-GAN.
+
+**W4. Rectangular conv2d (S)**
+`kH ≠ kW`, `stride_h ≠ stride_w`, `pad_h ≠ pad_w`.
+Accept: torch match for the MPD shapes (`(5,1)` kernels, `(3,1)` strides) and MRD shapes.
+**Done** (commit 23d7b93). `tensor_conv2d` takes `stride_w` and `pad_w` (default: same as height); `Conv2dLayer` has `kernel_w`, `stride_w` and `padding_w`, and checkpoints store them. `conv2d_rect_reference_test` matches torch on the MPD and MRD shapes to 2.4e-15. The square-conv A/B was neutral.
+
+**W5. Time indexing ops (M)**
+`tensor_index_select_time` (gather frames by an index list, scatter-add backward), `tensor_slice_time`, `tensor_pad_time`, and `tensor_concat` along time if not already covered.
+Accept: torch `index_select`/`narrow`/`pad` forward and backward match; length regulator built from these matches a reference `repeat_interleave`.
+**Done** (commit 22fea61). One op, `.IndexSelectTime`, behind `tensor_index_select_time` (index −1 gives a zero step), `tensor_slice_time`, `tensor_pad_time` (zero, reflect, replicate), `length_regulator_indices` and `tensor_length_regulate(x, durations, max_len)` (returns the lengths too). Concatenation along time was already there (`tensor_concat(dim = 1)`). The GPU backward uses an inverse index map built on the CPU, so it is deterministic. `time_index_reference_test` matches torch exactly.
+
+**W6. CTC / forward-sum loss (M)**
+`tensor_ctc_loss` (log-space dynamic programme, blank index, variable target and input lengths, `reduction` mean/sum, zero-infinity option).
+Accept: matches `torch.nn.functional.ctc_loss` forward and gradient to 1e-9 on random batches, including impossible alignments.
+**Done** (commit ad90482). `tensor_ctc_loss(log_probs [N, T, C], targets, input_lengths, target_lengths, blank, reduction, zero_infinity)` and `tensor_log_softmax`. The gradient with respect to `log_probs` is the true one (minus the posterior); torch's `ctc_loss` returns that plus `exp(log_probs)`, and the two agree once a log-softmax is in front. GPU: one workgroup per sample for the alpha and beta passes. `ctc_reference_test` (11 cases) matches torch to 4.9e-15, including impossible alignments (+inf, or 0 with `zero_infinity`).
+
+**W7. Memory and throughput check for audio-sized graphs (S)**
+Profile a FastSpeech 2–sized and a Vocos-sized training step (batch 16, 10-s clips) on CPU and GPU: peak memory, step time, launches per step. Fix leaks found. Results feed the S5 gate.
+**Done** (commits c4065f9, 792950c, 977b474, 9c3ec06). The profiler is `examples/audio_profile` in wotan (`fs2`, `vocos`, `vocos_gan`; CPU or GPU; steps; batch). It builds the models from wotan layers at their published sizes: FastSpeech 2 (34.7 M parameters, 120 phonemes and 938 frames per clip), the Vocos generator with a mel L1 loss (13.5 M) and a full Vocos GAN step with MPD and MRD (55.2 M, 1-s segments). It prints step time, peak memory, launches and CPU fallbacks, and checks for leaks.
+
+Results on the developer's laptop (RTX 3060 Laptop GPU with 6 GB, Ryzen 7 6800H, 31 GB). Every run is leak-free with no CPU fallback:
+
+| Step | Batch | CPU: time, peak memory | GPU: time, memory pool |
+|---|---|---|---|
+| FastSpeech 2, 10 s | 4 | 5.9 s, 4.4 GB | 0.46 s, 2.2 GB |
+| FastSpeech 2, 10 s | 8 | 11.0 s, 7.7 GB | 0.93 s, 3.9 GB |
+| Vocos generator, 10 s | 4 | 4.3 s, 5.1 GB | 0.19 s, 2.4 GB |
+| Vocos generator, 10 s | 8 | 8.0 s, 9.7 GB | 0.38 s, 4.5 GB |
+| Vocos GAN step, 1 s | 4 | 16.8 s, 5.7 GB | 0.74 s, 3.1 GB |
+| Vocos GAN step, 1 s | 8 | 31.1 s, 9.7 GB | 1.5 s, 5.3 GB |
+
+Findings for S5:
+- **Batch 16 does not fit on a 6 GB GPU** for any of the three: they need about 7.4 GB (FastSpeech 2), 8.8 GB (Vocos) and 9.7 GB (GAN) in use. Batch 8 fits all three. On the CPU, batch 16 needs 14 to 19 GB of host memory.
+- The GPU is 12 to 23 times faster than the CPU on these steps. A CPU step takes 4 to 31 s, so full training runs need the GPU.
+
+Fixed in wotan along the way:
+- CPU `conv1d` with groups 1 now uses im2col and the SIMD matrix product (it had been about 250 times slower than an equivalent product).
+- The graph arena reuses the smallest free chunk that fits (the GAN step's arena had grown without bound), and conv2d temporaries live on the heap.
+- Attention takes a `key_padding` mask of `[batch, seq_k]` values instead of a full `[batch·heads, S, S]` mask; FastSpeech 2's GPU step at batch 8 went from 1.51 to 0.92 s.
+- GPU training keeps no f64 host copies of parameters, gradients or optimizer state (32 bytes per parameter saved).
+- The GPU buffer pool rounds to four size classes per doubling instead of powers of two (pools 12–26 % smaller), gives memory back when shapes change from step to step, retries after freeing its cache when the device runs out of memory, and reports a plain out-of-memory message. This made the GAN step fit at batch 8.
+- `graph_end` returns buffers so that each step gets the same ones, so kernel bindings are reused from the cache.
+
+### Part S: skald
+
+**S0. Skeleton, build and CI on three platforms (S)**
+Repo, wotan submodule, test entry points, a trivial CLI (`skald --version`), GitHub Actions on `windows-latest`, `macos-14` (arm64) and `ubuntu-latest`: build, CPU tests, GPU tests (they SKIP without an adapter). The miniaudio C library is built in CI on macOS and Linux. Cross-target type checks (`odin check -target:darwin_arm64`, `linux_amd64`) run locally too.
+Accept: green CI on all three platforms; a test that runs on all three proves that a wotan training step works (tiny MLP).
+**Done locally** (2026-11-23), CI not yet run: git repository with wotan as a submodule at 9c3ec06 (`https://github.com/benes83-fra/wotan.git`); `cmd/skald` (`--version`, `--help`); `tests/` with `mlp_training_test` (three Adam steps of a 3-4-2 tanh MLP against torch: 2e-17 on Windows) and `gpu_tests/` with the same on the GPU (8.5e-7 on an RTX 3060, no CPU fallback; SKIP without an adapter); `.github/workflows/ci.yml` for Windows, macOS 14 (arm64) and Ubuntu (Odin dev-2026-11 via `laytan/setup-odin`, wgpu-native v29.0.1.1 downloaded into Odin's vendor folder, miniaudio built on macOS and Linux). Cross-target type checks pass for `cmd/skald` and `tests` on `darwin_arm64` and `linux_amd64`; `gpu_tests` needs the target's wgpu-native library to type-check. All text files use LF (`.gitattributes`). Open: push to GitHub and confirm green CI on all three platforms.
+
+**S1. Audio I/O (S)**
+WAV read/write (PCM 16/24/32-bit, float32, mono and stereo, `LIST`/`INFO` metadata), downmix, polyphase windowed-sinc resampler, peak and RMS/LUFS-style loudness normalisation, energy-based silence trimming and splitting. FLAC/MP3 decoding via `audio_decode`.
+Accept: round trip is bit-exact; resampler matches `scipy.signal.resample_poly` (Kaiser window) to 1e-6 RMS on 44.1→24 kHz and 16→24 kHz; decoded LibriTTS-R FLAC equals `soundfile` output exactly.
+**Done locally** (2026-11-23). `skald/audio` (pure Odin): the `Audio` buffer (float64, interleaved, ±1 full scale, so PCM up to 32 bits converts exactly), WAV read/write (PCM 16/24/32, float32, plain and extensible, any channel count, LIST/INFO; the writer uses scipy's and libsndfile's minimal layout), downmix, `resample` (a port of `resample_poly` with firwin and Kaiser β 5), peak/RMS levels, BS.1770-4 integrated loudness (filters and gating as pyloudnorm) with peak and loudness normalisation, and `trim`/`split_on_silence` (as `librosa.effects.trim`/`split`). `skald/audio_decode`: FLAC and MP3 through miniaudio (FLAC decoded as integers). `skald/data`: the data root (`SKALD_DATA`, else `data/`). Guide: `docs/audio_guide.md`.
+Validation. CPU suite (`tests/`, fixtures written by `tools/ref/audio_ref.py`): 7 WAV files from scipy and libsndfile decode to soundfile's samples exactly, 6 re-encode byte-identical and all formats round-trip exactly through a file; the resampler matches scipy to 1.8e-14 (44.1→24, 16→24, 24→16 kHz, a 10-sample input); loudness matches pyloudnorm to 3.6e-15 dB; trim/split intervals equal librosa's at 20/40/60 dB. New program `data_tests/` (real data, `tools/ref/audio_data_ref.py`), on three LibriTTS-R dev-clean utterances: samples equal soundfile's, resampling to 16 and 44.1 kHz within 5.5e-13 of scipy, loudness within 7.1e-15 dB, trim/split equal librosa's.
+Differs from the plan: LibriTTS-R ships 16-bit WAV, not FLAC (VCTK is the planned dataset that needs FLAC). The FLAC check therefore uses lossless FLAC copies of the same utterances written by soundfile: they decode to exactly the original WAV samples. MP3 copies decode with soundfile's length, samples within 1.5e-5 of soundfile's decoder. Two details follow librosa rather than intuition: silence is relative to the loudest frame, so an all-zero clip is kept whole; and frame levels are computed in float64 (librosa: float32). CI builds `data_tests` but does not run it (no datasets on CI). Open: confirm green CI together with S0.
+
+**S2. DSP core (M)**
+Real FFT (radix-2/4 plus Bluestein for other sizes), STFT/iSTFT (centred, reflect padding, Hann), Slaney-style mel filterbank, log-mel, F0 by pYIN (or YIN as the first step), energy, Griffin-Lim, DTW, mel-cepstral distortion.
+Accept: FFT vs `numpy.fft` to 1e-12 relative; STFT/iSTFT and mel vs `librosa` (same parameters) to 1e-10; F0 vs `librosa.pyin` (voicing agreement ≥ 98 %, F0 within 1 % on voiced frames) on real speech; Griffin-Lim reaches the same spectral convergence as `librosa.griffinlim` after 32 iterations.
+**Done locally** (2026-11-23). `skald/dsp` (pure Odin, float64, frames-major `[time, bin]`): FFT plans (iterative radix-2 for powers of two, Bluestein otherwise; real FFT through a half-length complex FFT), STFT/iSTFT (librosa semantics, reflect or constant padding), Slaney/HTK mel filterbanks and log-mel features (`MEL_24K`: 24 kHz, n_fft 1024, hop 256, 100 Slaney bands, magnitude, ln floored at 1e-5), frame energy, YIN and pYIN (a port of `librosa.pyin` including its HMM), fast Griffin-Lim with momentum, DTW and MCD-DTW. Guide: `docs/dsp_guide.md`.
+Validation. CPU suite (`tools/ref/dsp_ref.py`): 27 FFTs within 3e-15 of numpy relative to the largest output; STFT/iSTFT within 6.2e-14 of librosa; filterbanks within 3.1e-14 and log-mel within 1.2e-13; YIN and pYIN equal librosa on every frame of a harmonic glide; Griffin-Lim after 8 and 32 iterations equals librosa's waveform (1.6e-10) and spectral convergence; DTW path and cost equal librosa's. Real speech (`data_tests`, three LibriTTS-R utterances, `tools/ref/dsp_data_ref.py`): pYIN agrees with librosa on 2259 of 2259 voicing decisions with identical F0; log-mel within 9.2e-15; Griffin-Lim spectral convergence within 6.3e-15 of librosa (0.052–0.060 after 32 iterations). Throughput on one laptop core (`-o:speed`): log-mel about 220x real time, pYIN 21x, 32 Griffin-Lim iterations 14x.
+Differs from the plan: the FFT is radix-2 (with the half-length real trick) rather than radix-2/4; it is fast enough that radix-4 was not needed. MCD uses the filterbank mel cepstrum (DCT of the log-mel), not an SPTK mel-cepstrum of a WORLD envelope (S13 adds a comparison with a pymcd-style computation); so it is checked against a scipy/numpy computation of the same definition, and its values are not comparable with published MCDs. Two librosa details carried over on purpose: `librosa.filters.mel` defaults to float32 weights, so the references use float64; librosa's STFT defaults to constant padding, skald's to reflect.
+
+**S3. English text front end (M)**
+Normaliser (numbers, dates, currency, abbreviations, ordinals), ARPAbet phoneme set with stress and punctuation tokens, CMUdict lookup (BSD-style licence, file shipped with the tool), and a G2P model for out-of-vocabulary words: a small transformer encoder-decoder trained in wotan on CMUdict.
+Accept: G2P phoneme error rate on a 5 % held-out CMUdict split is reported and below 10 %, word error rate below 30 % (published small transformers reach roughly 6 % / 25 %); normaliser has a table-driven test suite.
+First real wotan training job: shakes out the training loop, checkpointing and logging used later.
+**Done locally** (2026-11-24). `skald/text`: the normaliser (numbers, years and decades, ordinals, dates, times, currency, percent, units, abbreviations, initialisms), 77 symbols (padding, word boundary, six punctuation marks, the 69 stressed ARPAbet phonemes), a CMUdict lexicon (cmusphinx/cmudict at 74790861: 126,052 words, 135,166 pronunciations), the G2P model (transformer encoder-decoder from wotan layers: 3+3 post-LN layers, width 256, 4 heads, feed-forward 1024, dropout 0.1, 5.57 M parameters; key padding in self- and cross-attention; greedy decoding), its training loop and model files, and `text_to_symbols` (dictionary first, G2P for the rest). `skald/train`: the CSV run log and atomic file replacement. CLI: `skald phonemize`, `skald g2p-train` (resumes from `checkpoint.bin`), `skald g2p-eval`. Guide: `docs/text_guide.md`.
+Validation. The normaliser is checked on a table of 73 cases (`tests/text_test.odin`). G2P against torch 2.1.0 (`tools/ref/g2p_ref.py`, the same model at a tiny size with closed-form weights): CPU loss exact, gradients within 4e-14, the first 60 Adam steps within 4.3e-16, greedy decoding equal; GPU loss within 7e-8, gradients within 7.8e-6, the first 30 losses within 3.4e-6, no CPU fallbacks. A run interrupted at a checkpoint and resumed ends with bit-identical parameters. Training run (30,000 steps of 256 pronunciations, 61 epochs, about 0.14 s per step on the RTX 3060 Laptop GPU): on the 5 % test split (6,351 words, split by word hash) **PER 7.00 %, WER 26.85 %** (without stress 5.45 % / 22.80 %); dev PER fell from 15.5 % at step 2,000 to 7.5 % at 30,000 and levelled off after step 22,000.
+Differs from the plan: CMUdict is not shipped with the tool; it is downloaded into the data root like the datasets (README). Checkpoints needed a wotan addition: `nn.save_parameters`/`load_parameters` with the Adam state and metadata, and counter-based dropout masks computed on the GPU (wotan 63f627d), which brought a training step from 0.27 s to 0.15 s, the same as without dropout. WER is scored against the closest of a word's dictionary pronunciations.
+
+**S4. Data pipeline (M)**
+Dataset preparers in the library API (`data.prepare_ljspeech`, `prepare_vctk`, `prepare_libritts_r`, `prepare_user_recordings`): read transcripts, resample to 24 kHz, trim, compute and cache log-mel, F0 and energy in a binary feature store; manifests with speaker IDs; length-bucketed batching with padding and masks; deterministic shuffling; train/validation split by utterance and, for speaker work, by speaker. Download is manual and documented (sizes, licences: LJSpeech public domain; VCTK and LibriTTS-R CC BY 4.0).
+Accept: feature cache equals S2 features recomputed on the fly; a batch's masks cover exactly the real frames; preparing LJSpeech finishes and is resumable after interruption.
+
+**S5. Throughput gate (S, decision point)**
+Using W7 results, time real training steps of the planned models at three sizes on the developer's hardware (CPU and GPU, each OS where available). Estimate wall-clock to convergence from published step counts.
+Output: a decision record fixing model sizes and dataset subsets (for example LibriTTS-R `train-clean-100`, 54 h, 247 speakers, versus the full 585 h). If even the smallest configuration is out of reach, the fallback is single-speaker plus adaptation only (S6, S7, S10), skipping zero-shot (S8, S9).
+
+**S6. Single-speaker TTS with Griffin-Lim (L) → milestone M1**
+Aligner (phoneme/mel attention with diagonal prior, forward-sum loss via W6, MAS hard durations), FastSpeech 2–style acoustic model (phoneme encoder, duration/pitch/energy predictors, length regulator via W5, mel decoder), masked losses, training on LJSpeech, synthesis via Griffin-Lim.
+Validation: each module checked against a PyTorch reference implementation of the same layer definitions with weights copied across (forward and gradients); MAS vs a reference implementation on random inputs (exact).
+Accept: intelligible speech from arbitrary text (listening check plus held-out mel L1 and MCD-DTW reported); alignments diagonal on validation plots; the training run is restartable from a checkpoint with identical loss curve.
+
+**S7. Neural vocoder (L) → milestone M2**
+Vocos generator (ConvNeXt backbone over mels, magnitude and phase heads, iSTFT via W3), MPD and MRD discriminators (W4), losses (multi-resolution mel L1 via W2-based STFT, feature matching, least-squares GAN). Train on LibriTTS-R (multi-speaker so it generalises to unseen voices), random 1-s segments.
+Validation: component-level torch parity as in S6; training stability checks (no discriminator collapse over the first 50k steps).
+Accept: on held-out speakers, copy synthesis (real mel → vocoder) beats Griffin-Lim clearly on MCD and on a blind listening check; inference RTF on CPU measured and below 0.5 on a recent laptop core.
+Decision point: if quality stalls, switch to HiFi-GAN V2 (needs W3 transposed conv).
+
+**S8. Speaker encoder (M)**
+3-layer LSTM d-vector model on 40-bin log-mel, GE2E loss, trained on LibriTTS-R plus Common Voice English (CC0) for speaker variety.
+Validation: GE2E loss vs a reference implementation with copied weights.
+Accept: equal error rate on held-out speakers reported and below 5 %; embeddings of the same speaker across sessions are closer than across speakers (t-SNE plot in docs).
+
+**S9. Multi-speaker acoustic model (L) → milestone M3: zero-shot**
+Acoustic model conditioned on the speaker embedding (added to the encoder output and through conditional layer norm in the decoder, AdaSpeech style). Train on the LibriTTS-R subset fixed in S5.
+Accept: zero-shot from a 10-s clip of an unseen speaker: speaker cosine similarity (S8 encoder and, at dev time, an independent ECAPA model) reported against the ground-truth similarity ceiling; intelligibility holds (dev-time Whisper WER reported, never a runtime dependency).
+
+**S10. Cloning by adaptation and recording mode (M) → milestone M4: voice cloning**
+- Recording mode (`skald record`): presents phonetically balanced prompts, records via `audio_device`, checks level and clipping, stores audio with its transcript. Imported recordings with transcripts are also accepted.
+- Adaptation: fine-tune the S9 model on the target data. Options in order of cost: speaker embedding only; conditional-layer-norm parameters only (AdaSpeech); full decoder; optional vocoder fine-tune.
+Accept: with 10 minutes of target audio, similarity and MCD clearly better than S9 zero-shot for the same speaker on held-out sentences; adaptation time on CPU and GPU reported; held-out sentences from VCTK speakers form the standard benchmark.
+
+**S11. Consent and provenance (M), required before any release**
+- Consent: cloning a voice requires a consent recording in which the speaker reads a generated statement with a random phrase; skald checks the phrase was recorded in the same session and that the consent clip's speaker embedding matches the training data. The consent clip is stored inside the voice bundle.
+- Watermark: an inaudible spread-spectrum watermark in every synthesised waveform, keyed per installation, plus a `skald detect` command. Robustness tested against resampling, MP3 round trip, gain changes and added noise.
+- Metadata: synthesised WAVs carry an `INFO` tag marking them as synthetic.
+Accept: watermark detection ≥ 99 % true positive and ≤ 0.1 % false positive on the robustness set; listening check shows no audible artefact; bundles without a valid consent record cannot be used for synthesis.
+
+**S12. Inference, bundles and CLI (M)**
+Voice bundle format (versioned: acoustic and vocoder weights, speaker data, config, consent record, checksum). CLI: `skald prepare`, `skald train`, `skald record`, `skald clone`, `skald say "text" --voice v.skald -o out.wav`, `skald detect`, `skald eval`. CPU by default, `--gpu` when an adapter exists. Sentence-level batching for long texts.
+Accept: the CLI flows work end to end on all three CI platforms with a tiny test bundle; bundle round trip is bit-exact; synthesis RTF reported.
+
+**S13. Evaluation harness (S)**
+`skald eval`: MCD-DTW, F0 RMSE and voicing error, speaker cosine similarity, EER, RTF. Dev-only scripts in `tools/ref/` for Whisper WER and ECAPA similarity. A fixed benchmark list (LJSpeech and VCTK held-out sentences) so results are comparable across WPs.
+Accept: each metric matches a reference implementation (MCD vs pymcd-style computation, EER vs sklearn ROC) on fixed inputs.
+
+**S14. Documentation and an end-to-end example (S)**
+Guides: getting started (install on each OS), data preparation, training each model, cloning a voice, evaluation, safety design. One end-to-end example: prepare VCTK, adapt to one speaker, synthesise, evaluate, with honest results.
+
+### Later extensions (not scheduled)
+
+- Streaming synthesis (chunked decoder and vocoder).
+- Speech-to-speech voice conversion reusing the speaker encoder and vocoder.
+- Further languages (phoneme set plus normaliser plus G2P data per language).
+- Prosody and style control.
+
+## 6. Order and milestones
+
+Dependencies:
+
+- S1 ← S0; S2 ← S1; S3 ← S0; S4 ← S2, S3
+- W7 ← W1–W6 (it times both model families); S5 ← W7, S4
+- W1–W7 are done, so S0 can start and S6/S7 have every wotan op they need
+- S6 ← S5, W1, W5, W6
+- S7 ← S6, W2, W3, W4
+- S8 ← S4; S9 ← S7, S8
+- S10 ← S9; S11 ← S8 (consent check uses speaker embeddings); S12 ← S10, S11; S14 ← S12
+- S13 runs alongside from S6
+
+| Milestone | Delivers | Needs |
+|---|---|---|
+| M0 | builds and tests on three OSes; audio and DSP verified against librosa/SciPy | S0–S2 |
+| M1 | text → intelligible single-speaker speech (Griffin-Lim) | W1–W7, S3–S6 |
+| M2 | neural vocoder quality | S7 |
+| M3 | zero-shot multi-speaker | S8, S9 |
+| M4 | voice cloning from 10 minutes of audio | S10 |
+| Release | consent, watermark, CLI, docs | S11–S14 |
+
+The W packages and S0–S4 cost little or no training time (S3's G2P model is small), and the W and S tracks can run in parallel. The expensive part starts at S6; S5 gates it.
+
+## 7. Risks
+
+| Risk | Effect | Mitigation |
+|---|---|---|
+| Training compute: wotan trains in f64 on CPU, in f32 on WebGPU with per-launch overhead and no mixed precision or multi-GPU | weeks of wall clock for the vocoder and multi-speaker model | S5 gate fixes sizes early; Vocos over HiFi-GAN; adaptation path works without zero-shot |
+| GPU memory for long sequences (rank-4 limit, full graphs kept for backward) | out-of-memory or forced small batches | W7 measured it: on a 6 GB GPU, batch 8 of 10-s clips fits FastSpeech 2 and Vocos, and batch 8 of 1-s segments fits the GAN step; batch 16 fits none. Plan for batch 8 or shorter clips (random segments, length bucketing), or a GPU with more memory; S5 decides |
+| GAN instability | vocoder does not converge | published Vocos hyperparameters; parity tests make sure the losses are the published ones; HiFi-GAN fallback |
+| WebGPU availability and driver differences across OSes | GPU tests differ or skip | CPU path is the reference; GPU tests check agreement to f32 tolerance; CI runs CPU everywhere |
+| miniaudio build on macOS/Linux | install friction | WAV-only path works without it; CI builds it; documented |
+| Misuse of cloned voices | harm to people | S11 is required for release: consent, watermark, metadata |
+| Dataset licences | redistribution limits | only CC0 / CC BY / public domain data; licences recorded in each bundle's metadata |
+
+## 8. Decisions (confirmed 2026-11-22)
+
+1. TTS-based cloning first; voice conversion later.
+2. English only for the first release.
+3. Vocos is the primary vocoder; HiFi-GAN is the fallback.
+4. wotan is a pinned git submodule.
+5. S11 (consent and watermark) is required before any release.
+6. The W packages are done one at a time, in order, before S0 starts (done 2026-11-23).

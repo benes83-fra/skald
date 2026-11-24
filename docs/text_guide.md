@@ -69,10 +69,10 @@ A transformer encoder-decoder over letters and stressed phonemes, built from wot
 **Training.** `skald g2p-train` trains on CMUdict (`g2p_train` in the library):
 
 - The dictionary is split by word, with a fixed hash: 93 % train, 2 % dev, 5 % test (`g2p_split_of`). All pronunciations of a word stay in one split.
-- Adam with a learning rate that warms up over 2,000 steps to 5e-4 and follows a cosine down to 1e-5; gradients clipped to norm 1; batches of 256 pronunciations; 30,000 steps (about 57 epochs).
+- Adam with a learning rate that warms up over 2,000 steps to 5e-4 and follows a cosine down to 1e-5; gradients clipped to norm 1; batches of 256 pronunciations; 30,000 steps (61 epochs).
 - Every 2,000 steps the run evaluates 1,000 dev words, logs to `log.csv` and writes `checkpoint.bin` (model and Adam state). A run started again in the same folder resumes from the checkpoint and repeats the uninterrupted run exactly: the batches of each epoch come from a seeded shuffle and the random generator is reseeded every step.
-- The command uses the GPU when one is available, with counter-based dropout masks (`t.set_dropout_masks(.Counter)`, computed on the GPU). On an RTX 3060 Laptop GPU a step takes about 0.15 s.
-- The run folder defaults to `<data root>/runs/g2p`; at the end it holds `g2p.bin` (the model) and the run reports the test scores.
+- The command uses the GPU when one is available, with counter-based dropout masks (`t.set_dropout_masks(.Counter)`, computed on the GPU). On an RTX 3060 Laptop GPU a step takes about 0.14 s, so the full run takes about 70 minutes.
+- The run folder defaults to `<data root>/runs/g2p`; at the end it holds `g2p.bin` (the model) and the run reports the test scores. The default run reaches a test PER of 7.0 % and WER of 26.9 % (5.5 % and 22.8 % without stress).
 
 **Scores.** `g2p_evaluate` decodes the words of a split and compares each with the closest of its dictionary pronunciations: PER is the summed phoneme edit distance divided by the summed reference length, WER the share of words that match no pronunciation exactly; both are also reported without stress. `skald g2p-eval [--split test|dev]` prints them.
 
