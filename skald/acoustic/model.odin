@@ -1,0 +1,225 @@
+/*
+The acoustic model: phoneme symbols to log-mel frames (FastSpeech 2, Ren et
+al. 2021, with the alignment learning of Badlani et al. 2022 as in FastPitch
+and RAD-TTS), trained with wotan. Guide: docs/acoustic_guide.md.
+
+    symbols ─► embedding ─► encoder ─► duration, pitch, energy ─► length regulator ─► decoder ─► mel ─► postnet
+                    └─► aligner (with the target mel) ─► durations for training
+*/
+package acoustic
+
+import nn "../../wotan/wotan/nn"
+import t "../../wotan/wotan/tensor"
+import text "../text"
+
+Acoustic_Config :: struct {
+	d_model:          int,
+	heads:            int,
+	d_ff:             int, // feed-forward width of the FFT blocks
+	ff_kernel:        int, // first feed-forward convolution (the second has kernel 1)
+	enc_layers:       int,
+	dec_layers:       int,
+	pred_filter:      int, // duration, pitch and energy predictors
+	pred_kernel:      int,
+	postnet_layers:   int, // 0: no postnet
+	postnet_channels: int,
+	postnet_kernel:   int,
+	n_mels:           int,
+	align_channels:   int, // width of the aligner's keys and queries
+	dropout:          f64, // FFT blocks
+	pred_dropout:     f64,
+	postnet_dropout:  f64,
+	align_temperature: f64,
+}
+
+// The base size fixed in S5 (docs/decisions/s5_throughput.md): the layout of
+// ming024/FastSpeech2 with FastPitch's pitch and energy embeddings and the
+// RAD-TTS aligner.
+ACOUSTIC_BASE :: Acoustic_Config {
+	d_model           = 256,
+	heads             = 2,
+	d_ff              = 1024,
+	ff_kernel         = 9,
+	enc_layers        = 4,
+	dec_layers        = 6,
+	pred_filter       = 256,
+	pred_kernel       = 3,
+	postnet_layers    = 5,
+	postnet_channels  = 512,
+	postnet_kernel    = 5,
+	n_mels            = 100,
+	align_channels    = 80,
+	dropout           = 0.2,
+	pred_dropout      = 0.5,
+	postnet_dropout   = 0.5,
+	align_temperature = 0.0005,
+}
+
+// Longest mel sequence the positional encoding covers (LJSpeech's longest
+// utterance has 945 frames, about 10 s).
+MAX_FRAMES :: 2048
+
+// Feed-forward transformer block (post-LayerNorm): self-attention with a
+// key-padding mask, then conv1d(d -> d_ff, ff_kernel), ReLU, conv1d(d_ff -> d, 1).
+FFT_Block :: struct {
+	attn:         nn.MultiHeadAttentionLayer,
+	ln1, ln2:     nn.LayerNormLayer,
+	conv1, conv2: nn.Conv1dLayer,
+}
+
+// conv1d, ReLU, LayerNorm, dropout, twice, then a linear layer to one value
+// per symbol.
+Variance_Predictor :: struct {
+	conv1, conv2: nn.Conv1dLayer,
+	ln1, ln2:     nn.LayerNormLayer,
+	out:          nn.LinearLayer,
+}
+
+// The aligner (Badlani et al. 2022): keys from the symbol embeddings, queries
+// from the target mel, attention logits -temperature * squared distance.
+Aligner :: struct {
+	key1, key2:           nn.Conv1dLayer, // d -> 2d (kernel 3), ReLU, 2d -> A (kernel 1)
+	query1, query2, query3: nn.Conv1dLayer, // M -> 2M (3), ReLU, 2M -> M (1), ReLU, M -> A (1)
+}
+
+Acoustic_Model :: struct {
+	cfg:          Acoustic_Config,
+	embed:        nn.EmbeddingLayer,
+	pos:          nn.PositionalEncoding,
+	encoder:      []FFT_Block,
+	decoder:      []FFT_Block,
+	duration:     Variance_Predictor,
+	pitch:        Variance_Predictor,
+	energy:       Variance_Predictor,
+	pitch_embed:  nn.Conv1dLayer, // 1 -> d, kernel 3: the pitch value of each symbol
+	energy_embed: nn.Conv1dLayer,
+	mel_out:      nn.LinearLayer,
+	postnet:      []nn.Conv1dLayer,
+	aligner:      Aligner,
+	// normalisation of the pitch and energy targets (training set statistics)
+	f0_mean, f0_std:         f64,
+	energy_mean, energy_std: f64,
+}
+
+// A new model with random weights from core:math/rand (seed it with rand.reset).
+acoustic_model_new :: proc(cfg := ACOUSTIC_BASE) -> Acoustic_Model {
+	d := cfg.d_model
+	m := Acoustic_Model {
+		cfg         = cfg,
+		embed       = nn.embedding_layer_new(text.SYMBOL_COUNT, d),
+		pos         = nn.positional_encoding_new(MAX_FRAMES, d),
+		encoder     = make([]FFT_Block, cfg.enc_layers),
+		decoder     = make([]FFT_Block, cfg.dec_layers),
+		duration    = predictor_new(cfg),
+		pitch       = predictor_new(cfg),
+		energy      = predictor_new(cfg),
+		pitch_embed = nn.conv1d_layer_new(1, d, 3, padding = 1),
+		energy_embed = nn.conv1d_layer_new(1, d, 3, padding = 1),
+		mel_out     = nn.linear_layer_new(d, cfg.n_mels),
+		postnet     = make([]nn.Conv1dLayer, cfg.postnet_layers),
+		f0_std      = 1,
+		energy_std  = 1,
+	}
+	for &b in m.encoder {b = fft_block_new(cfg)}
+	for &b in m.decoder {b = fft_block_new(cfg)}
+	for &c, i in m.postnet {
+		c_in := i == 0 ? cfg.n_mels : cfg.postnet_channels
+		c_out := i == cfg.postnet_layers - 1 ? cfg.n_mels : cfg.postnet_channels
+		c = nn.conv1d_layer_new(c_in, c_out, cfg.postnet_kernel, padding = cfg.postnet_kernel / 2)
+	}
+	A, M := cfg.align_channels, cfg.n_mels
+	m.aligner = Aligner {
+		key1   = nn.conv1d_layer_new(d, 2 * d, 3, padding = 1),
+		key2   = nn.conv1d_layer_new(2 * d, A, 1),
+		query1 = nn.conv1d_layer_new(M, 2 * M, 3, padding = 1),
+		query2 = nn.conv1d_layer_new(2 * M, M, 1),
+		query3 = nn.conv1d_layer_new(M, A, 1),
+	}
+	return m
+}
+
+@(private)
+fft_block_new :: proc(cfg: Acoustic_Config) -> FFT_Block {
+	d := cfg.d_model
+	return {
+		attn = nn.multi_head_attention_layer_new(d, cfg.heads),
+		ln1 = nn.layer_norm_layer_new(d),
+		ln2 = nn.layer_norm_layer_new(d),
+		conv1 = nn.conv1d_layer_new(d, cfg.d_ff, cfg.ff_kernel, padding = cfg.ff_kernel / 2),
+		conv2 = nn.conv1d_layer_new(cfg.d_ff, d, 1),
+	}
+}
+
+@(private)
+predictor_new :: proc(cfg: Acoustic_Config) -> Variance_Predictor {
+	f, k := cfg.pred_filter, cfg.pred_kernel
+	return {
+		conv1 = nn.conv1d_layer_new(cfg.d_model, f, k, padding = k / 2),
+		conv2 = nn.conv1d_layer_new(f, f, k, padding = k / 2),
+		ln1 = nn.layer_norm_layer_new(f),
+		ln2 = nn.layer_norm_layer_new(f),
+		out = nn.linear_layer_new(f, 1),
+	}
+}
+
+acoustic_model_free :: proc(m: ^Acoustic_Model) {
+	ps := acoustic_parameters(m, context.temp_allocator)
+	defer delete(ps)
+	for p in ps {t.tensor_free(p)}
+	nn.positional_encoding_free(&m.pos)
+	delete(m.encoder)
+	delete(m.decoder)
+	delete(m.postnet)
+	m^ = {}
+}
+
+// Every parameter tensor in a fixed order (optimizer, device, checkpoints,
+// and the PyTorch reference tools/ref/acoustic_ref.py).
+acoustic_parameters :: proc(m: ^Acoustic_Model, allocator := context.allocator) -> [dynamic]^t.Tensor {
+	ps := make([dynamic]^t.Tensor, allocator)
+	lin :: proc(ps: ^[dynamic]^t.Tensor, x: ^nn.LinearLayer) {append(ps, x.weights, x.bias)}
+	norm :: proc(ps: ^[dynamic]^t.Tensor, x: ^nn.LayerNormLayer) {append(ps, x.gamma, x.beta)}
+	conv :: proc(ps: ^[dynamic]^t.Tensor, x: ^nn.Conv1dLayer) {append(ps, x.weight, x.bias)}
+	block :: proc(ps: ^[dynamic]^t.Tensor, b: ^FFT_Block) {
+		lin(ps, &b.attn.q_proj)
+		lin(ps, &b.attn.k_proj)
+		lin(ps, &b.attn.v_proj)
+		lin(ps, &b.attn.out_proj)
+		norm(ps, &b.ln1)
+		conv(ps, &b.conv1)
+		conv(ps, &b.conv2)
+		norm(ps, &b.ln2)
+	}
+	pred :: proc(ps: ^[dynamic]^t.Tensor, v: ^Variance_Predictor) {
+		conv(ps, &v.conv1)
+		norm(ps, &v.ln1)
+		conv(ps, &v.conv2)
+		norm(ps, &v.ln2)
+		lin(ps, &v.out)
+	}
+	append(&ps, m.embed.weight)
+	for &b in m.encoder {block(&ps, &b)}
+	pred(&ps, &m.duration)
+	pred(&ps, &m.pitch)
+	conv(&ps, &m.pitch_embed)
+	pred(&ps, &m.energy)
+	conv(&ps, &m.energy_embed)
+	for &b in m.decoder {block(&ps, &b)}
+	lin(&ps, &m.mel_out)
+	for &c in m.postnet {conv(&ps, &c)}
+	a := &m.aligner
+	conv(&ps, &a.key1)
+	conv(&ps, &a.key2)
+	conv(&ps, &a.query1)
+	conv(&ps, &a.query2)
+	conv(&ps, &a.query3)
+	return ps
+}
+
+acoustic_parameter_count :: proc(m: ^Acoustic_Model) -> int {
+	ps := acoustic_parameters(m, context.temp_allocator)
+	defer delete(ps)
+	n := 0
+	for p in ps {n += t.tensor_numel(p)}
+	return n
+}

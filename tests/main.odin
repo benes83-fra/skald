@@ -67,6 +67,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	dtw_mcd_test()
 	free_all(context.temp_allocator)
+	mel_inverse_test()
+	free_all(context.temp_allocator)
 	normalize_test()
 	free_all(context.temp_allocator)
 	phoneme_lexicon_test()
@@ -82,6 +84,12 @@ main :: proc() {
 	data_pipeline_test()
 	free_all(context.temp_allocator)
 	data_split_test()
+	free_all(context.temp_allocator)
+	acoustic_align_test()
+	free_all(context.temp_allocator)
+	acoustic_parity_test()
+	free_all(context.temp_allocator)
+	acoustic_resume_test()
 	free_all(context.temp_allocator)
 
 	if failures > 0 {

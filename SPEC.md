@@ -1,6 +1,6 @@
 # Skald: voice cloning in Odin on wotan
 
-Status (2026-11-24): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is measured, and its decision record awaits confirmation. Working name "skald" (Norse court poet), changeable.
+Status (2026-11-24): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. Working name "skald" (Norse court poet), changeable.
 
 ## 1. Goal
 
@@ -226,7 +226,7 @@ Differs from the plan: VCTK is not downloaded yet, so `prepare_vctk` has not run
 Using W7 results, time real training steps of the planned models at three sizes on the developer's hardware (CPU and GPU, each OS where available). Estimate wall-clock to convergence from published step counts.
 Output: a decision record fixing model sizes and dataset subsets (for example LibriTTS-R `train-clean-100`, 54 h, 247 speakers, versus the full 585 h). If even the smallest configuration is out of reach, the fallback is single-speaker plus adaptation only (S6, S7, S10), skipping zero-shot (S8, S9).
 
-**Measured** (2026-11-24); decisions proposed in `docs/decisions/s5_throughput.md`.
+**Done** (2026-11-24); decision record `docs/decisions/s5_throughput.md`, confirmed by the project owner.
 
 The program is `throughput/`. It times full training steps of FastSpeech 2, the Vocos GAN step and the LSTM speaker encoder at three sizes, built from wotan layers. FastSpeech 2 runs on real LJSpeech batches from the S4 store.
 
@@ -250,7 +250,7 @@ Scaled to the published amounts of data:
 | S8 (speaker encoder) | 27 hours per 100k steps |
 | S9 (AdaSpeech pre-training amount) | 7.6 days at the base size |
 
-Proposed decisions:
+Decisions:
 - base FastSpeech 2 for S6 and S9, with frame-budget batches;
 - Vocos at the published size, batch 8, for 300k–500k steps, with the HiFi-GAN fallback if quality stalls;
 - the Real-Time-Voice-Cloning speaker encoder at 64 × 10;

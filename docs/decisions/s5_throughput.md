@@ -1,6 +1,6 @@
 # S5 decision record: model sizes, batches and datasets
 
-Status: proposed on 2026-11-24, to be confirmed by the project owner.
+Status: decided on 2026-11-24 by the project owner.
 
 This record fixes the model sizes, batch sizes and dataset subsets for the training work packages S6–S9. The figures are measured training steps on the developer's laptop, scaled by published training lengths.
 
@@ -56,7 +56,7 @@ Estimates assume the model must see as much data as the published run, so they s
 | S8 speaker encoder | GE2E / Real-Time-Voice-Cloning: 64 speakers × 10 utterances; no published step count | small at 64 × 10: 27 hours per 100k steps |
 | S9 multi-speaker | AdaSpeech: 100k steps on 4 GPUs of about 12,500 frames each (17,400 hours of audio presented), then 2,000 adaptation steps ([paper](https://arxiv.org/abs/2103.00993)) | small 4.4 days, **base 7.6 days**, large 13.1 days |
 
-## Decisions (proposed)
+## Decisions
 
 1. **Acoustic model (S6, S9): base size** (d 256, 4 encoder and 6 decoder blocks, 34.7 M parameters).
    - It is the layout of the reference implementations and of AdaSpeech, so results can be compared.

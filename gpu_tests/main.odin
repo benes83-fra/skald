@@ -9,6 +9,7 @@ package main
 
 import gpu "../wotan/wotan/gpu"
 import t "../wotan/wotan/tensor"
+import acoustic "../skald/acoustic"
 import common "../tests/common"
 import text "../skald/text"
 import "core:fmt"
@@ -58,6 +59,8 @@ main :: proc() {
 	gpu_mlp_training_test()
 	free_all(context.temp_allocator)
 	gpu_g2p_parity_test()
+	free_all(context.temp_allocator)
+	gpu_acoustic_parity_test()
 	free_all(context.temp_allocator)
 
 	if failures > 0 {
@@ -117,4 +120,41 @@ gpu_g2p_parity_test :: proc() {
 	check(dt <= 1e-4, "first 30 training losses differ from torch by %.2e (relative)", dt)
 	check(fallbacks == 0, "%d ops ran on the CPU fallback", fallbacks)
 	fmt.printfln("    loss %.1e, gradient norms %.1e, first 30 training losses %.1e (relative to torch); %d launches, %d fallbacks", dl, dg, dt, st.dispatches, fallbacks)
+}
+
+// The acoustic model's parity run (tests/acoustic_test.odin) on the GPU: the
+// same durations, the losses and gradient norms to f32 precision, the first
+// 20 training losses, and no op on the CPU fallback.
+gpu_acoustic_parity_test :: proc() {
+	fmt.println("gpu_acoustic_parity_test: acoustic model on the GPU against PyTorch")
+	gpu.reset_stats()
+	m := common.acoustic_parity_model()
+	defer acoustic.acoustic_model_free(&m)
+	r := common.acoustic_parity_run(&m, true, proc(ps: []^t.Tensor) {gpu.to_device(ps)})
+	defer delete(r.durations)
+	defer delete(r.grads)
+	st := gpu.stats()
+	fallbacks := 0
+	for op in t.Op {fallbacks += st.forward_fallbacks[op] + st.backward_fallbacks[op]}
+	same_dur := len(r.durations) == len(common.REF_ACOUSTIC_DURATIONS)
+	for d, i in r.durations {same_dur &&= d == common.REF_ACOUSTIC_DURATIONS[i]}
+	dl := 0.0
+	for v, i in r.losses {dl = max(dl, abs(v - common.REF_ACOUSTIC_LOSSES[i]) / abs(common.REF_ACOUSTIC_LOSSES[i]))}
+	dg := 0.0
+	for k := 0; k < len(r.grads); k += 2 {
+		ref := common.REF_ACOUSTIC_GRADS[k + 1]
+		if ref > 1e-12 {
+			dg = max(dg, abs(math.sqrt(r.grads[k + 1]) - math.sqrt(ref)) / math.sqrt(ref))
+		}
+	}
+	dt := 0.0
+	for v, i in r.train[:20] {
+		dt = max(dt, abs(v - common.REF_ACOUSTIC_TRAIN[i]) / common.REF_ACOUSTIC_TRAIN[i])
+	}
+	check(same_dur, "durations %v, torch %v", r.durations, common.REF_ACOUSTIC_DURATIONS)
+	check(dl <= 1e-5, "losses differ from torch by %.2e (relative)", dl)
+	check(dg <= 1e-3, "gradient norms differ from torch by %.2e (relative)", dg)
+	check(dt <= 1e-4, "first 20 training losses differ from torch by %.2e (relative)", dt)
+	check(fallbacks == 0, "%d ops ran on the CPU fallback", fallbacks)
+	fmt.printfln("    durations equal; losses %.1e, gradient norms %.1e, first 20 training losses %.1e (relative to torch); %d launches, %d fallbacks", dl, dg, dt, st.dispatches, fallbacks)
 }

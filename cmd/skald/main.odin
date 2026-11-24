@@ -1,11 +1,13 @@
 // The skald command-line tool. The commands of the later work packages
-// (train, record, clone, say, detect, eval) come with them.
+// (record, clone, detect, eval) come with them.
 package main
 
 import gpu "../../wotan/wotan/gpu"
 import nn "../../wotan/wotan/nn"
 import t "../../wotan/wotan/tensor"
 import skald "../../skald"
+import acoustic "../../skald/acoustic"
+import audio "../../skald/audio"
 import data "../../skald/data"
 import text "../../skald/text"
 import train "../../skald/train"
@@ -14,6 +16,7 @@ import "core:math/rand"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 
 USAGE :: `usage: skald <command> [options]
 
@@ -40,6 +43,20 @@ commands:
       --model FILE     G2P model for words outside CMUdict
       --fresh          start over even if DIR holds a preparation
   dataset-info DIR                   summary of a prepared dataset
+  tts-train [options]                train the acoustic model; a checkpoint in
+                                     the run folder is resumed
+      --data DIR       prepared dataset (default <data root>/prepared/ljspeech)
+      --out DIR        run folder (default <data root>/runs/acoustic)
+      --steps N        total training steps (default 1000000)
+      --hours H        stop after H hours with a checkpoint (one session)
+      --fresh          start over even if DIR has a checkpoint
+      --cpu            train on the CPU even if a GPU is available
+  say [options] TEXT...              synthesise TEXT to a WAV file (Griffin-Lim)
+      --model FILE     acoustic model (default <data root>/runs/acoustic/acoustic.bin)
+      -o FILE          output (default say.wav)
+      --pace X         speaking pace, > 1 slower (default 1)
+      --iters N        Griffin-Lim iterations (default 64)
+      --cpu            run on the CPU
   --version                          print the version
   --help                             print this help
 
@@ -69,6 +86,10 @@ main :: proc() {
 		code = cmd_prepare(args[1:])
 	case "dataset-info":
 		code = cmd_dataset_info(args[1:])
+	case "tts-train":
+		code = cmd_tts_train(args[1:])
+	case "say":
+		code = cmd_say(args[1:])
 	case:
 		fmt.eprintfln("skald: unknown command %q", args[0])
 		fmt.eprint(USAGE)
@@ -468,5 +489,191 @@ cmd_dataset_info :: proc(args: []string) -> int {
 	fmt.printfln("frames: %d in total, longest utterance %d", st.frames, frames_max)
 	fmt.printfln("F0: mean %.1f Hz, std %.1f Hz over %d voiced frames (%.1f %%)", st.f0_mean, st.f0_std, st.voiced, 100 * f64(st.voiced) / f64(max(st.frames, 1)))
 	fmt.printfln("energy: mean %.3f, std %.3f", st.energy_mean, st.energy_std)
+	return 0
+}
+
+cmd_tts_train :: proc(args: []string) -> int {
+	root := data.data_root(context.temp_allocator)
+	data_dir := train.run_file(root, "prepared/ljspeech", context.temp_allocator)
+	dir := train.run_file(root, "runs/acoustic", context.temp_allocator)
+	cfg := acoustic.ACOUSTIC_TRAIN_DEFAULT
+	fresh, cpu_only := false, false
+	for i := 0; i < len(args); i += 1 {
+		value := i + 1 < len(args) ? args[i + 1] : ""
+		switch args[i] {
+		case "--data":
+			data_dir = value
+			i += 1
+		case "--out":
+			dir = value
+			i += 1
+		case "--steps":
+			cfg.steps, _ = strconv.parse_int(value)
+			i += 1
+		case "--hours":
+			h, _ := strconv.parse_f64(value)
+			cfg.max_seconds = 3600 * h
+			i += 1
+		case "--fresh":
+			fresh = true
+		case "--cpu":
+			cpu_only = true
+		case:
+			fmt.eprintfln("skald tts-train: unknown option %q", args[i])
+			return 2
+		}
+	}
+	ds, dok := data.dataset_open(data_dir)
+	if !dok {
+		fmt.eprintfln("skald tts-train: no prepared dataset in %s (skald prepare ljspeech)", data_dir)
+		return 1
+	}
+	defer data.dataset_close(&ds)
+	if !train.make_run_dir(dir) {
+		fmt.eprintfln("skald tts-train: cannot create %s", dir)
+		return 1
+	}
+	on_gpu := open_gpu(cpu_only)
+	defer if on_gpu {
+		gpu.shutdown()
+	}
+	prev_masks := t.set_dropout_masks(.Counter)
+	defer t.set_dropout_masks(prev_masks)
+
+	ckpt := train.run_file(dir, "checkpoint.bin", context.temp_allocator)
+	opt := nn.adam_new(1e-3, 0.9, 0.98, 1e-9)
+	defer nn.adam_free(&opt)
+	m: acoustic.Acoustic_Model
+	start := 0
+	if !fresh && os.exists(ckpt) {
+		ok: bool
+		m, start, ok = acoustic.acoustic_load(ckpt, &opt)
+		if !ok {
+			fmt.eprintfln("skald tts-train: cannot read the checkpoint %s (use --fresh to start over)", ckpt)
+			return 1
+		}
+		fmt.printfln("resuming %s at step %d", ckpt, start)
+	} else {
+		rand.reset(cfg.seed)
+		m = acoustic.acoustic_model_new()
+		tr, _ := acoustic.acoustic_split(&ds, cfg, context.temp_allocator)
+		st := data.dataset_stats(&ds, tr[:])
+		m.f0_mean, m.f0_std, m.energy_mean, m.energy_std = st.f0_mean, st.f0_std, st.energy_mean, st.energy_std
+		ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
+		for p in ps {nn.adam_add_param(&opt, p)}
+	}
+	defer acoustic.acoustic_model_free(&m)
+	if on_gpu {
+		ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
+		gpu.to_device(ps[:])
+	}
+	fmt.printfln("acoustic model: %d parameters; steps %d to %d; data %s (%d utterances); run folder %s", acoustic.acoustic_parameter_count(&m), start, cfg.steps, data_dir, len(ds.utterances), dir)
+	if cfg.max_seconds > 0 {
+		fmt.printfln("session limit: %.2f h", cfg.max_seconds / 3600)
+	}
+	log, log_ok := train.run_log_open(dir, acoustic.ACOUSTIC_LOG_COLUMNS)
+	if !log_ok {
+		fmt.eprintfln("skald tts-train: cannot write the log in %s", dir)
+		return 1
+	}
+	defer train.run_log_close(&log)
+	r, rok := acoustic.acoustic_train(&m, &opt, &ds, cfg, &log, dir, start)
+	if !rok {
+		fmt.eprintln("skald tts-train: training failed (reading a batch or writing a checkpoint)")
+		return 1
+	}
+	if r.stopped {
+		fmt.printfln("session limit reached at step %d; run the same command again to continue", r.step)
+	} else {
+		fmt.printfln("done at step %d", r.step)
+	}
+	return 0
+}
+
+cmd_say :: proc(args: []string) -> int {
+	model := train.run_file(data.data_root(context.temp_allocator), "runs/acoustic/acoustic.bin", context.temp_allocator)
+	out := "say.wav"
+	pace := 1.0
+	iters := 64
+	cpu_only := false
+	words := make([dynamic]string, context.temp_allocator)
+	for i := 0; i < len(args); i += 1 {
+		value := i + 1 < len(args) ? args[i + 1] : ""
+		switch args[i] {
+		case "--model":
+			model = value
+			i += 1
+		case "-o":
+			out = value
+			i += 1
+		case "--pace":
+			pace, _ = strconv.parse_f64(value)
+			i += 1
+		case "--iters":
+			iters, _ = strconv.parse_int(value)
+			i += 1
+		case "--cpu":
+			cpu_only = true
+		case:
+			append(&words, args[i])
+		}
+	}
+	if len(words) == 0 {
+		fmt.eprintln("skald say: no text given")
+		return 2
+	}
+	lex, ok := load_lexicon()
+	if !ok {
+		return 1
+	}
+	defer text.lexicon_destroy(&lex)
+	fe := text.Frontend{lexicon = &lex}
+	g, _, g_ok := text.g2p_load(default_model())
+	if g_ok {
+		fe.g2p = &g
+	}
+	defer if g_ok {
+		text.g2p_model_free(&g)
+	}
+	r, rok := text.text_to_symbols(fe, strings.join(words[:], " ", context.temp_allocator))
+	if !rok {
+		fmt.eprintln("skald say: a word is not in the dictionary and there is no G2P model")
+		return 1
+	}
+	defer text.front_result_destroy(&r)
+	m, step, mok := acoustic.acoustic_load(model)
+	if !mok {
+		fmt.eprintfln("skald say: cannot load %s", model)
+		return 1
+	}
+	defer acoustic.acoustic_model_free(&m)
+	on_gpu := open_gpu(cpu_only)
+	defer if on_gpu {
+		gpu.shutdown()
+	}
+	if on_gpu {
+		ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
+		gpu.to_device(ps[:])
+	}
+	start := time.tick_now()
+	syn, sok := acoustic.synthesize(&m, r.symbols, pace)
+	if !sok {
+		fmt.eprintln("skald say: nothing to say")
+		return 1
+	}
+	defer acoustic.synthesis_destroy(&syn)
+	samples := acoustic.mel_to_audio(syn.mel, iters)
+	defer delete(samples)
+	a := audio.audio_make(len(samples), 1, 24000)
+	defer audio.audio_destroy(&a)
+	copy(a.samples, samples)
+	audio.normalize_peak(&a, -1)
+	if audio.wav_write(out, a, .PCM16) != .None {
+		fmt.eprintfln("skald say: cannot write %s", out)
+		return 1
+	}
+	secs := f64(len(samples)) / 24000
+	fmt.printfln("%s: %.2f s of audio from model %s (step %d), %.2f s to synthesise", out, secs, model, step, time.duration_seconds(time.tick_since(start)))
+	fmt.println(text.symbols_to_string(r.symbols, context.temp_allocator))
 	return 0
 }

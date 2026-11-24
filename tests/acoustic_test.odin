@@ -1,0 +1,173 @@
+package main
+
+import nn "../wotan/wotan/nn"
+import t "../wotan/wotan/tensor"
+import acoustic "../skald/acoustic"
+import data "../skald/data"
+import text "../skald/text"
+import train "../skald/train"
+import common "common"
+import "core:fmt"
+import "core:math"
+import "core:math/rand"
+import "core:os"
+import "core:path/filepath"
+
+// Reference values: tests/common/acoustic_parity.odin.
+
+// The alignment prior against the reference (which matches scipy's
+// beta-binomial), and MAS against the reference durations (which equal a
+// brute-force search) on random log scores.
+acoustic_align_test :: proc() {
+	fmt.println("acoustic_align_test: alignment prior and monotonic alignment search against the reference")
+	prior := acoustic.alignment_log_prior(12, 5, allocator = context.temp_allocator)
+	worst := 0.0
+	for v, i in prior {worst = max(worst, abs(v - common.REF_PRIOR_12_5[i]))}
+	check(worst < 1e-12, "prior differs by %.2e", worst)
+	shapes := [5][2]int{{6, 3}, {8, 4}, {9, 5}, {7, 7}, {10, 2}}
+	at, dat := 0, 0
+	same := true
+	for sh in shapes {
+		T, S := sh[0], sh[1]
+		dur := acoustic.monotonic_alignment(common.REF_MAS_SCORES[at:at + T * S], T, S, context.temp_allocator)
+		for d, j in dur {same &&= d == common.REF_MAS_DURATIONS[dat + j]}
+		at += T * S
+		dat += S
+	}
+	check(same, "MAS durations differ from the reference")
+	fmt.printfln("    prior within %.1e of the reference; MAS equal on %d cases", worst, len(shapes))
+}
+
+// The acoustic model against a PyTorch copy with the same weights: the MAS
+// durations, every loss term, every gradient, and 40 Adam steps.
+acoustic_parity_test :: proc() {
+	fmt.println("acoustic_parity_test: acoustic model against PyTorch (losses, durations, gradients, 40 Adam steps)")
+	m := common.acoustic_parity_model()
+	defer acoustic.acoustic_model_free(&m)
+	r := common.acoustic_parity_run(&m)
+	defer delete(r.durations)
+	defer delete(r.grads)
+	same_dur := len(r.durations) == len(common.REF_ACOUSTIC_DURATIONS)
+	for d, i in r.durations {same_dur &&= i < len(common.REF_ACOUSTIC_DURATIONS) && d == common.REF_ACOUSTIC_DURATIONS[i]}
+	check(same_dur, "durations %v, reference %v", r.durations, common.REF_ACOUSTIC_DURATIONS)
+	names := [8]string{"mel", "postnet", "duration", "pitch", "energy", "forward_sum", "bin", "total"}
+	worst_loss := 0.0
+	for v, i in r.losses {
+		d := abs(v - common.REF_ACOUSTIC_LOSSES[i]) / max(abs(common.REF_ACOUSTIC_LOSSES[i]), 1e-300)
+		check(d < 1e-12, "%s loss %.15g, torch %.15g", names[i], v, common.REF_ACOUSTIC_LOSSES[i])
+		worst_loss = max(worst_loss, d)
+	}
+	check(len(r.grads) == len(common.REF_ACOUSTIC_GRADS), "%d gradient sums, reference %d", len(r.grads), len(common.REF_ACOUSTIC_GRADS))
+	// each sum relative to the parameter's gradient norm (some sums cancel to
+	// rounding level), each sum of squares relative to itself, with a floor:
+	// the attention key biases have an exactly zero gradient (a constant added
+	// to every key leaves the softmax unchanged), so theirs is rounding noise
+	worst_grad := 0.0
+	for i in 0 ..< min(len(r.grads), len(common.REF_ACOUSTIC_GRADS)) {
+		scale := i % 2 == 0 ? max(abs(common.REF_ACOUSTIC_GRADS[i]) + math.sqrt(common.REF_ACOUSTIC_GRADS[i + 1]), 1e-6) : max(common.REF_ACOUSTIC_GRADS[i], 1e-12)
+		d := abs(r.grads[i] - common.REF_ACOUSTIC_GRADS[i]) / scale
+		if d > 1e-9 {
+			check(false, "gradient value %d (parameter %d): %.15g, torch %.15g", i, i / 2, r.grads[i], common.REF_ACOUSTIC_GRADS[i])
+		}
+		worst_grad = max(worst_grad, d)
+	}
+	worst_train := 0.0
+	for v, i in r.train {
+		worst_train = max(worst_train, abs(v - common.REF_ACOUSTIC_TRAIN[i]) / abs(common.REF_ACOUSTIC_TRAIN[i]))
+	}
+	check(worst_train < 1e-9, "training losses differ by %.2e (relative)", worst_train)
+	fmt.printfln(
+		"    durations equal; losses within %.1e, gradients within %.1e, 40 training losses within %.1e (relative); %.4f -> %.4f",
+		worst_loss,
+		worst_grad,
+		worst_train,
+		r.train[0],
+		r.train[len(r.train) - 1],
+	)
+}
+
+// Training resumed from a checkpoint repeats the uninterrupted run: a small
+// model (with dropout) trained 6 steps on the generated recordings of
+// data_test.odin, against 3 steps, a checkpoint, and 3 more after loading it.
+acoustic_resume_test :: proc() {
+	fmt.println("acoustic_resume_test: acoustic training resumed from a checkpoint repeats the uninterrupted run")
+	tmp, terr := os.make_directory_temp("", "skald_acoustic_test_*", context.allocator)
+	if terr != nil {
+		check(false, "cannot create a temporary folder")
+		return
+	}
+	defer {
+		os.remove_all(tmp)
+		delete(tmp)
+	}
+	src := filepath.join({tmp, "src"}, context.temp_allocator) or_else ""
+	prep := filepath.join({tmp, "prep"}, context.temp_allocator) or_else ""
+	os.make_directory(src)
+	if !write_recordings(src) {
+		check(false, "cannot write the generated recordings")
+		return
+	}
+	lex, _ := text.parse_cmudict(DATA_TEST_LEXICON)
+	defer text.lexicon_destroy(&lex)
+	_, pok := data.prepare_user_recordings(src, "tester", prep, text.Frontend{lexicon = &lex})
+	ds, dok := data.dataset_open(prep)
+	check(pok && dok, "preparing the generated recordings failed")
+	if !dok {return}
+	defer data.dataset_close(&ds)
+
+	cfg := common.ACOUSTIC_TINY
+	cfg.n_mels = 100
+	cfg.dropout, cfg.pred_dropout, cfg.postnet_dropout = 0.1, 0.1, 0.1
+	tcfg := acoustic.ACOUSTIC_TRAIN_DEFAULT
+	tcfg.steps = 6
+	tcfg.checkpoint_every = 3
+	tcfg.max_frames = 400
+	tcfg.max_size = 2
+	tcfg.bin_start, tcfg.bin_ramp = 2, 2
+	tcfg.log_every = 1000
+	prev := t.set_dropout_masks(.Counter)
+	defer t.set_dropout_masks(prev)
+
+	run :: proc(cfg: acoustic.Acoustic_Config, tcfg: acoustic.Train_Config, ds: ^data.Dataset, dir: string, resume_from: string) -> [dynamic]f64 {
+		opt := nn.adam_new(1e-3, 0.9, 0.98, 1e-9)
+		defer nn.adam_free(&opt)
+		m: acoustic.Acoustic_Model
+		start := 0
+		if resume_from != "" {
+			ok: bool
+			m, start, ok = acoustic.acoustic_load(resume_from, &opt)
+			check(ok && start == 3, "loading the checkpoint: ok %v, step %d", ok, start)
+		} else {
+			rand.reset(tcfg.seed)
+			m = acoustic.acoustic_model_new(cfg)
+			m.f0_mean, m.f0_std, m.energy_mean, m.energy_std = 150, 30, 20, 10
+			ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
+			for p in ps {nn.adam_add_param(&opt, p)}
+		}
+		defer acoustic.acoustic_model_free(&m)
+		log, _ := train.run_log_open(dir, acoustic.ACOUSTIC_LOG_COLUMNS, quiet = true)
+		defer train.run_log_close(&log)
+		_, ok := acoustic.acoustic_train(&m, &opt, ds, tcfg, &log, dir, start)
+		check(ok, "acoustic_train failed in %s", dir)
+		out := make([dynamic]f64)
+		ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
+		for p in ps {append(&out, ..p.data.data)}
+		return out
+	}
+	full_dir := filepath.join({tmp, "full"}, context.temp_allocator) or_else ""
+	half_dir := filepath.join({tmp, "half"}, context.temp_allocator) or_else ""
+	full := run(cfg, tcfg, &ds, full_dir, "")
+	defer delete(full)
+	half_cfg := tcfg
+	half_cfg.steps = 3
+	first := run(cfg, half_cfg, &ds, half_dir, "")
+	delete(first)
+	resumed := run(cfg, tcfg, &ds, half_dir, filepath.join({half_dir, "checkpoint.bin"}, context.temp_allocator) or_else "")
+	defer delete(resumed)
+	differ := len(full) != len(resumed) ? -1 : 0
+	if differ == 0 {
+		for v, i in full {differ += v != resumed[i] ? 1 : 0}
+	}
+	check(differ == 0, "%d of %d parameter values differ between the uninterrupted and the resumed run", differ, len(full))
+	fmt.printfln("    %d utterances, 6 steps with a checkpoint at step 3: resumed run identical (%d of %d parameter values differ)", len(ds.utterances), differ, len(full))
+}
