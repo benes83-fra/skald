@@ -52,7 +52,7 @@ For each utterance:
    
    They are stored as float32: each value is the float32 rounding of the S2 function's float64 result.
 
-The audio work runs on one thread per core (`Prepare_Config.threads`). Pitch tracking dominates: one thread prepares about 16 times faster than real time, a laptop CPU with 8 cores (16 threads) about 80 times, so LJSpeech's 24 hours take about 20 minutes.
+The audio work runs on one thread per core (`Prepare_Config.threads`). Pitch tracking dominates: one thread prepares about 16 times faster than real time, a laptop CPU with 8 cores (16 threads) about 80 times, so LJSpeech's 24 hours take about 17 minutes (3.1 GB of features).
 
 Utterances are prepared in shards of 256 (`shard_size`), each written to a temporary file and renamed when complete. A preparation started again in the same folder keeps every complete shard whose settings and utterances match and computes the rest, so an interrupted run resumes and ends with the same files as an uninterrupted one. A folder prepared with other settings is refused; `fresh` (`--fresh`) removes it first. `limit` prepares only the first utterances by id.
 
