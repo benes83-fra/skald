@@ -11,6 +11,7 @@ package acoustic
 import nn "../../wotan/wotan/nn"
 import t "../../wotan/wotan/tensor"
 import text "../text"
+import "core:math/rand"
 
 Acoustic_Config :: struct {
 	d_model:          int,
@@ -135,6 +136,11 @@ acoustic_model_new :: proc(cfg := ACOUSTIC_BASE) -> Acoustic_Model {
 		query2 = nn.conv1d_layer_new(2 * M, M, 1),
 		query3 = nn.conv1d_layer_new(M, A, 1),
 	}
+	// Symbol embeddings ~ N(0, 1), as torch.nn.Embedding in FastSpeech 2.
+	// wotan's default, Uniform(+-1/sqrt(d)), makes them 20 times weaker than
+	// the positional encoding (rms 0.71); the encoder then learns from the
+	// positions alone and its output stops depending on the symbols.
+	for &v in m.embed.weight.data.data {v = rand.norm_float64()}
 	return m
 }
 
