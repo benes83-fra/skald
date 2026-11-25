@@ -119,4 +119,5 @@ Griffin-Lim speech sounds metallic; the neural vocoder of S7 replaces this step.
 | Monotonic alignment search | a brute-force search over all monotonic paths, on random inputs | identical |
 | The whole model, tiny size, closed-form weights (`tools/ref/acoustic_ref.py`), on the CPU | a hand-written PyTorch copy | every loss term within 5e-16, every gradient within 8e-14, the same durations, 40 Adam steps within 5e-16 |
 | The same on the GPU | the same | float32 precision, no CPU fallback |
+| Reproducibility on the GPU | the same parity run (and the G2P one) a second time | bitwise identical; on LJSpeech, 400 steps resumed at step 200 end with the same log rows and a byte-identical checkpoint |
 | Mel pseudo-inverse | `numpy.linalg.pinv` | within 1e-14 |

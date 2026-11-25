@@ -62,6 +62,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	gpu_acoustic_parity_test()
 	free_all(context.temp_allocator)
+	gpu_determinism_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d GPU check(s) FAILED", failures)
@@ -157,4 +159,44 @@ gpu_acoustic_parity_test :: proc() {
 	check(dt <= 1e-4, "first 20 training losses differ from torch by %.2e (relative)", dt)
 	check(fallbacks == 0, "%d ops ran on the CPU fallback", fallbacks)
 	fmt.printfln("    durations equal; losses %.1e, gradient norms %.1e, first 20 training losses %.1e (relative to torch); %d launches, %d fallbacks", dl, dg, dt, st.dispatches, fallbacks)
+}
+
+// The GPU gives the same numbers on every run: the acoustic and the G2P parity
+// runs (each a forward and backward pass, then Adam steps, with embeddings
+// whose ids recur with different gradients) twice from the same start, with
+// every loss and gradient sum compared bitwise. This is what lets a training
+// run resumed from a checkpoint repeat the uninterrupted one on the GPU.
+gpu_determinism_test :: proc() {
+	fmt.println("gpu_determinism_test: two identical GPU training runs give identical numbers")
+	to_gpu :: proc(ps: []^t.Tensor) {gpu.to_device(ps)}
+	count :: proc(a, b: []f64) -> int {
+		if len(a) != len(b) {return -1}
+		n := 0
+		for v, i in a {n += v != b[i] ? 1 : 0}
+		return n
+	}
+	ac: [2]common.Acoustic_Parity_Result
+	for &r in ac {
+		m := common.acoustic_parity_model()
+		r = common.acoustic_parity_run(&m, true, to_gpu)
+		acoustic.acoustic_model_free(&m)
+	}
+	defer for &r in ac {
+		delete(r.durations)
+		delete(r.grads)
+	}
+	da := count(ac[0].losses[:], ac[1].losses[:]) + count(ac[0].grads[:], ac[1].grads[:]) + count(ac[0].train[:], ac[1].train[:])
+	na := len(ac[0].losses) + len(ac[0].grads) + len(ac[0].train)
+	g2: [2]common.G2P_Parity_Result
+	for &r in g2 {
+		m := common.g2p_parity_model()
+		r = common.g2p_parity_run(&m, to_gpu)
+		text.g2p_model_free(&m)
+	}
+	defer for &r in g2 {delete(r.grads)}
+	dg := (g2[0].loss != g2[1].loss ? 1 : 0) + count(g2[0].grads[:], g2[1].grads[:]) + count(g2[0].losses[:], g2[1].losses[:])
+	ng := 1 + len(g2[0].grads) + len(g2[0].losses)
+	check(da == 0, "acoustic: %d of %d values differ between two identical runs", da, na)
+	check(dg == 0, "G2P: %d of %d values differ between two identical runs", dg, ng)
+	fmt.printfln("    acoustic: %d of %d values differ; G2P: %d of %d values differ", da, na, dg, ng)
 }
