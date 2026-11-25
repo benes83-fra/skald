@@ -173,6 +173,51 @@ acoustic_model_free :: proc(m: ^Acoustic_Model) {
 	m^ = {}
 }
 
+// A variance predictor's parameters in acoustic_parameters order.
+predictor_parameters :: proc(ps: ^[dynamic]^t.Tensor, v: ^Variance_Predictor) {
+	append(ps, v.conv1.weight, v.conv1.bias, v.ln1.gamma, v.ln1.beta, v.conv2.weight, v.conv2.bias, v.ln2.gamma, v.ln2.beta, v.out.weights, v.out.bias)
+}
+
+// Gives the pitch predictor new random weights (from core:math/rand; seed it
+// with rand.reset) and, with `opt`, clears their Adam moments and step counts,
+// so it trains again from the start while the rest of the model and its
+// optimizer state stay as they are. The rest of the model never sees the
+// predicted pitch during training (the pitch embedding gets the target), so
+// it is unaffected. The parameters and moments must be on the host: call it
+// after acoustic_load and before moving the model to the device.
+acoustic_reset_pitch_predictor :: proc(m: ^Acoustic_Model, opt: ^nn.Adam = nil) -> bool {
+	fresh := predictor_new(m.cfg)
+	old_ps := make([dynamic]^t.Tensor, context.temp_allocator)
+	new_ps := make([dynamic]^t.Tensor, context.temp_allocator)
+	predictor_parameters(&old_ps, &m.pitch)
+	predictor_parameters(&new_ps, &fresh)
+	defer for p in new_ps {t.tensor_free(p)}
+	idx := make([]int, len(old_ps), context.temp_allocator)
+	for p, k in old_ps {
+		if t.tensor_is_on_device(p) || len(p.data.data) != len(new_ps[k].data.data) {
+			return false
+		}
+		idx[k] = -1
+		if opt != nil {
+			for q, i in opt.parameters {
+				if q == p {idx[k] = i}
+			}
+			if idx[k] < 0 || opt.moment_1[idx[k]] == nil || opt.moment_2[idx[k]] == nil {
+				return false
+			}
+		}
+	}
+	for p, k in old_ps {
+		copy(p.data.data, new_ps[k].data.data)
+		if i := idx[k]; i >= 0 {
+			for &v in opt.moment_1[i] {v = 0}
+			for &v in opt.moment_2[i] {v = 0}
+			opt.steps[i] = 0
+		}
+	}
+	return true
+}
+
 // Every parameter tensor in a fixed order (optimizer, device, checkpoints,
 // and the PyTorch reference tools/ref/acoustic_ref.py).
 acoustic_parameters :: proc(m: ^Acoustic_Model, allocator := context.allocator) -> [dynamic]^t.Tensor {
@@ -190,19 +235,12 @@ acoustic_parameters :: proc(m: ^Acoustic_Model, allocator := context.allocator) 
 		conv(ps, &b.conv2)
 		norm(ps, &b.ln2)
 	}
-	pred :: proc(ps: ^[dynamic]^t.Tensor, v: ^Variance_Predictor) {
-		conv(ps, &v.conv1)
-		norm(ps, &v.ln1)
-		conv(ps, &v.conv2)
-		norm(ps, &v.ln2)
-		lin(ps, &v.out)
-	}
 	append(&ps, m.embed.weight)
 	for &b in m.encoder {block(&ps, &b)}
-	pred(&ps, &m.duration)
-	pred(&ps, &m.pitch)
+	predictor_parameters(&ps, &m.duration)
+	predictor_parameters(&ps, &m.pitch)
 	conv(&ps, &m.pitch_embed)
-	pred(&ps, &m.energy)
+	predictor_parameters(&ps, &m.energy)
 	conv(&ps, &m.energy_embed)
 	for &b in m.decoder {block(&ps, &b)}
 	lin(&ps, &m.mel_out)

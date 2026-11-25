@@ -39,6 +39,7 @@ M, A = 6, 4
 TEMP = 0.1
 VOCAB = 77
 F0_MEAN, F0_STD, E_MEAN, E_STD = 180.0, 40.0, 2.0, 1.5
+PITCH_OUTLIER_STD = 4.0  # voiced frames above F0_MEAN + 4 F0_STD are left out of the pitch targets
 W = dict(mel=1.0, postnet=1.0, duration=1.0, pitch=1.0, energy=1.0, forward_sum=1.0, bin=0.5)
 STEPS = 40
 
@@ -191,6 +192,8 @@ def batch():
             for m in range(M):
                 mel[b, t, m] = math.sin(0.3 * t + 0.7 * m + b) - 2 + 0.1 * m
             f0[b, t] = 0.0 if (t + b) % 4 == 3 else 150 + 10 * t + 20 * b
+            if b == 0 and t == 2:
+                f0[b, t] = 600.0  # a spurious pYIN frame, above the pitch outlier limit
             energy[b, t] = 1 + 0.5 * math.cos(0.4 * t + b)
     # the feature store holds float32 (skald/data)
     f32 = lambda x: x.float().double()
@@ -258,7 +261,7 @@ def forward(P, data):
         for s in range(int(src_mask[b].sum())):
             n = int(durs[b, s])
             fr = f0[b, t0:t0 + n]
-            voiced = fr[fr > 0]
+            voiced = fr[(fr > 0) & (fr <= F0_MEAN + PITCH_OUTLIER_STD * F0_STD)]
             log_dur[b, s, 0] = math.log(1 + n)
             pitch_t[b, s, 0] = (voiced.mean() - F0_MEAN) / F0_STD if len(voiced) else 0.0
             energy_t[b, s, 0] = (energy[b, t0:t0 + n].mean() - E_MEAN) / E_STD if n else 0.0

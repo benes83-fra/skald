@@ -68,6 +68,7 @@ ACOUSTIC_LOG_COLUMNS := []string {
 	"val_mel",
 	"val_postnet",
 	"val_forward_sum",
+	"val_pitch",
 	"val_mcd",
 	"seconds",
 }
@@ -218,6 +219,7 @@ acoustic_train :: proc(
 				evaluate ? val.mel : -1,
 				evaluate ? val.postnet : -1,
 				evaluate ? val.forward_sum : -1,
+				evaluate ? val.pitch : -1,
 				evaluate ? val.mcd : -1,
 				train.elapsed_seconds(log^),
 			)
@@ -241,17 +243,19 @@ acoustic_train :: proc(
 
 Val_Scores :: struct {
 	mel, postnet, forward_sum: f64, // teacher-forced, mean over utterances
+	pitch:                     f64, // pitch predictor MSE (normalised), mean over utterances
 	mcd:                       f64, // MCD-DTW of the synthesised utterances (dB)
 }
 
-// Teacher-forced validation (mel and postnet L1, forward-sum) over `idx`,
+// Teacher-forced validation (mel and postnet L1, forward-sum, and the pitch
+// predictor's error against the targets of the aligner's durations) over `idx`,
 // the alignment plot of idx[0], and MCD-DTW of cfg.eval_synth synthesised
 // utterances against their recordings (the first one written as a WAV).
 @(private = "file")
 validate :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, idx: []int, bcfg: data.Batch_Config, cfg: Train_Config, w: Loss_Weights, run_dir: string, step: int, scope: ^t.Graph_Scope) -> (v: Val_Scores) {
 	on_device := t.tensor_is_on_device(m.embed.weight)
 	plan := data.epoch_batches(ds, idx, bcfg, 0, context.temp_allocator)
-	mel_sum, post_sum, fs_sum, n := 0.0, 0.0, 0.0, 0.0
+	mel_sum, post_sum, fs_sum, pitch_sum, n := 0.0, 0.0, 0.0, 0.0, 0.0
 	plotted := false
 	for b in 0 ..< data.batch_count(plan) {
 		ids := data.batch_indices(plan, b)
@@ -264,6 +268,7 @@ validate :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, idx: []int, bcfg: data.B
 		mel_sum += k * t.tensor_item(L.mel)
 		post_sum += k * t.tensor_item(L.postnet)
 		fs_sum += k * t.tensor_item(L.forward_sum)
+		pitch_sum += k * t.tensor_item(L.pitch)
 		n += k
 		for u, j in ids {
 			if u == idx[0] && !plotted {
@@ -277,6 +282,7 @@ validate :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, idx: []int, bcfg: data.B
 	v.mel = mel_sum / max(n, 1)
 	v.postnet = post_sum / max(n, 1)
 	v.forward_sum = fs_sum / max(n, 1)
+	v.pitch = pitch_sum / max(n, 1)
 
 	mcd_sum, synth_n := 0.0, 0
 	for u, i in idx[:min(cfg.eval_synth, len(idx))] {

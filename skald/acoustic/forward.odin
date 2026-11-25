@@ -122,6 +122,17 @@ konst_new :: proc(values: []f64, shape: [4]int, rows := 0, cols := 0) -> ^t.Tens
 }
 
 @(private)
+// Voiced frames more than PITCH_OUTLIER_STD standard deviations above the
+// mean F0 are left out of the per-symbol pitch targets. pYIN occasionally
+// marks a few frames of a consonant as voiced at 600-800 Hz; on LJSpeech
+// those give 0.1 % of the symbols targets of 4-10 standard deviations, which
+// can make the pitch predictor collapse to a constant early in training.
+PITCH_OUTLIER_STD :: 4.0
+
+pitch_outlier_limit :: proc(m: ^Acoustic_Model) -> f64 {
+	return m.f0_mean + PITCH_OUTLIER_STD * m.f0_std
+}
+
 konst :: proc(ab: ^Acoustic_Batch, values: []f64, shape: [4]int, rows := 0, cols := 0) -> ^t.Tensor {
 	x := konst_new(values, shape, rows, cols)
 	append(&ab.consts, x)
@@ -234,13 +245,14 @@ acoustic_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, w: Loss_Weight
 	log_dur := make([]f64, B * S, context.temp_allocator)
 	pitch_t := make([]f64, B * S, context.temp_allocator)
 	energy_t := make([]f64, B * S, context.temp_allocator)
+	f0_max := pitch_outlier_limit(m)
 	for k in 0 ..< B {
 		at := 0
 		for s in 0 ..< ab.src_len[k] {
 			dd := out.durations[k * S + s]
 			p_sum, p_n, e_sum := 0.0, 0, 0.0
 			for i in at ..< at + dd {
-				if v := ab.f0[k * T + i]; v > 0 {
+				if v := f64(ab.f0[k * T + i]); v > 0 && v <= f0_max {
 					p_sum += f64(v)
 					p_n += 1
 				}

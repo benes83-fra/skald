@@ -50,6 +50,7 @@ commands:
       --steps N        total training steps (default 1000000)
       --hours H        stop after H hours with a checkpoint (one session)
       --fresh          start over even if DIR has a checkpoint
+      --reset-pitch    resume with a new, untrained pitch predictor
       --cpu            train on the CPU even if a GPU is available
   say [options] TEXT...              synthesise TEXT to a WAV file (Griffin-Lim)
       --model FILE     acoustic model (default <data root>/runs/acoustic/acoustic.bin)
@@ -497,7 +498,7 @@ cmd_tts_train :: proc(args: []string) -> int {
 	data_dir := train.run_file(root, "prepared/ljspeech", context.temp_allocator)
 	dir := train.run_file(root, "runs/acoustic", context.temp_allocator)
 	cfg := acoustic.ACOUSTIC_TRAIN_DEFAULT
-	fresh, cpu_only := false, false
+	fresh, cpu_only, reset_pitch := false, false, false
 	for i := 0; i < len(args); i += 1 {
 		value := i + 1 < len(args) ? args[i + 1] : ""
 		switch args[i] {
@@ -507,6 +508,8 @@ cmd_tts_train :: proc(args: []string) -> int {
 		case "--out":
 			dir = value
 			i += 1
+		case "--reset-pitch":
+			reset_pitch = true
 		case "--steps":
 			cfg.steps, _ = strconv.parse_int(value)
 			i += 1
@@ -553,6 +556,14 @@ cmd_tts_train :: proc(args: []string) -> int {
 			return 1
 		}
 		fmt.printfln("resuming %s at step %d", ckpt, start)
+		if reset_pitch {
+			rand.reset(cfg.seed + u64(start))
+			if !acoustic.acoustic_reset_pitch_predictor(&m, &opt) {
+				fmt.eprintln("skald tts-train: cannot reset the pitch predictor")
+				return 1
+			}
+			fmt.println("pitch predictor reset to new random weights")
+		}
 	} else {
 		rand.reset(cfg.seed)
 		m = acoustic.acoustic_model_new()

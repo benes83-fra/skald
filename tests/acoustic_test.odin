@@ -171,3 +171,71 @@ acoustic_resume_test :: proc() {
 	check(differ == 0, "%d of %d parameter values differ between the uninterrupted and the resumed run", differ, len(full))
 	fmt.printfln("    %d utterances, 6 steps with a checkpoint at step 3: resumed run identical (%d of %d parameter values differ)", len(ds.utterances), differ, len(full))
 }
+
+// Resetting the pitch predictor gives it new random weights (the same for
+// the same seed) and clears its Adam state, and leaves every other parameter
+// and its Adam state untouched.
+acoustic_pitch_reset_test :: proc() {
+	fmt.println("acoustic_pitch_reset_test: the pitch predictor reset touches only the pitch predictor")
+	m := common.acoustic_parity_model()
+	defer acoustic.acoustic_model_free(&m)
+	opt := nn.adam_new(1e-3, 0.9, 0.98, 1e-9)
+	defer nn.adam_free(&opt)
+	ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
+	for p in ps {nn.adam_add_param(&opt, p)}
+	// optimizer state as after some training
+	for p, i in ps {
+		for &v, j in opt.moment_1[i] {v = 0.01 * f64(j + 1)}
+		for &v, j in opt.moment_2[i] {v = 0.001 * f64(j + i + 1)}
+		opt.steps[i] = 7
+	}
+	pitch := make([dynamic]^t.Tensor, context.temp_allocator)
+	acoustic.predictor_parameters(&pitch, &m.pitch)
+	is_pitch :: proc(p: ^t.Tensor, pitch: []^t.Tensor) -> bool {
+		for q in pitch {if q == p {return true}}
+		return false
+	}
+	before := make([dynamic]f64, context.temp_allocator)
+	for p in ps {append(&before, ..p.data.data)}
+
+	rand.reset(11)
+	ok := acoustic.acoustic_reset_pitch_predictor(&m, &opt)
+	check(ok, "acoustic_reset_pitch_predictor failed")
+	m2 := common.acoustic_parity_model()
+	defer acoustic.acoustic_model_free(&m2)
+	rand.reset(11)
+	check(acoustic.acoustic_reset_pitch_predictor(&m2), "reset without an optimizer failed")
+	expected := make([dynamic]^t.Tensor, context.temp_allocator)
+	acoustic.predictor_parameters(&expected, &m2.pitch)
+
+	same_new, other_changed, state_wrong, unchanged := true, 0, 0, 0
+	for p, k in pitch {
+		for v, j in p.data.data {same_new &&= v == expected[k].data.data[j]}
+	}
+	at := 0
+	for p, i in ps {
+		if is_pitch(p, pitch[:]) {
+			// the parity model's closed-form values are neither random nor 0 or 1
+			for v, j in p.data.data {unchanged += v == before[at + j] ? 1 : 0}
+			for v in opt.moment_1[i] {state_wrong += v != 0 ? 1 : 0}
+			for v in opt.moment_2[i] {state_wrong += v != 0 ? 1 : 0}
+			state_wrong += opt.steps[i] != 0 ? 1 : 0
+		} else {
+			for v, j in p.data.data {other_changed += v != before[at + j] ? 1 : 0}
+			for v, j in opt.moment_1[i] {state_wrong += v != 0.01 * f64(j + 1) ? 1 : 0}
+			for v, j in opt.moment_2[i] {state_wrong += v != 0.001 * f64(j + i + 1) ? 1 : 0}
+			state_wrong += opt.steps[i] != 7 ? 1 : 0
+		}
+		at += len(p.data.data)
+	}
+	check(same_new, "two resets with the same seed give different pitch predictors")
+	check(unchanged == 0, "%d pitch predictor values kept their old value", unchanged)
+	check(other_changed == 0, "%d values of other parameters changed", other_changed)
+	check(state_wrong == 0, "%d Adam state values wrong after the reset", state_wrong)
+
+	// an optimizer that does not hold the parameters is refused
+	other := nn.adam_new(1e-3)
+	defer nn.adam_free(&other)
+	check(!acoustic.acoustic_reset_pitch_predictor(&m, &other), "reset accepted an optimizer without the model's parameters")
+	fmt.printfln("    %d pitch predictor tensors renewed; other parameters and their Adam state unchanged", len(pitch))
+}

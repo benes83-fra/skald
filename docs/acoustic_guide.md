@@ -22,7 +22,8 @@ A FastSpeech 2 (Ren et al. 2021) with the alignment learning of Badlani et al. 2
 - **Variance predictors** for duration, pitch and energy:
   - each has two convolutions of kernel 3 (256 channels), each followed by ReLU, LayerNorm and dropout 0.5, then a linear layer to one value per symbol;
   - duration is predicted as log(1 + frames);
-  - pitch and energy are per-symbol means, normalised with the training set's mean and standard deviation.
+  - pitch and energy are per-symbol means, normalised with the training set's mean and standard deviation;
+  - the pitch mean leaves out voiced frames more than 4 standard deviations above the mean F0 (`PITCH_OUTLIER_STD`; about 425 Hz on LJSpeech). pYIN occasionally marks a few frames of a consonant as voiced at 600–800 Hz, and targets of up to 10 standard deviations from such frames can make the pitch predictor collapse to a constant.
 - **Pitch and energy embeddings:** a convolution of kernel 3 maps each symbol's pitch or energy to the model width, and the result is added to the encoder output (FastPitch).
 - **Training targets:** the training uses the targets computed from the aligner's durations (teacher forcing), and inference uses the predictions.
 - **Length regulator:** repeats each symbol's vector for its frames (`tensor_length_regulate`).
@@ -43,9 +44,12 @@ A FastSpeech 2 (Ren et al. 2021) with the alignment learning of Badlani et al. 2
 ```
 skald tts-train                 # LJSpeech from <data root>/prepared/ljspeech into <data root>/runs/acoustic
 skald tts-train --hours 8       # one session: stops after 8 hours with a checkpoint
+skald tts-train --reset-pitch   # resume with a new, untrained pitch predictor
 ```
 
 Running the same command again continues from the checkpoint in the run folder; `--fresh` starts over.
+
+`--reset-pitch` (`acoustic_reset_pitch_predictor`) gives the pitch predictor new random weights and clears its Adam state; everything else resumes as it was. The rest of the model never sees the predicted pitch during training (the pitch embedding gets the target), so only the predictor starts over. It is meant for one session, to recover a pitch predictor that stopped learning.
 
 **What it trains on**
 - The prepared dataset (S4, `skald prepare ljspeech`), split by utterance id: 98 % training, 2 % validation.
@@ -73,9 +77,10 @@ Running the same command again continues from the checkpoint in the run folder; 
 - Written to a temporary file and renamed, so stopping at any moment loses at most the steps since the last checkpoint.
 - A resumed run repeats the uninterrupted one: the batches of each epoch come from a seeded shuffle, and the random generator (dropout) is reseeded every step.
 - `log.csv` is appended across sessions, so rows logged after the last checkpoint of an interrupted session appear twice.
+- If the log's columns changed between sessions, `log.csv` is first rewritten with the new header: values move to their columns by name, and new columns are empty in older rows.
 
 **Validation**, every 5,000 steps, on the first 64 validation utterances (by id):
-- With teacher forcing: mel and postnet L1, and the forward-sum loss.
+- With teacher forcing: mel and postnet L1, the forward-sum loss, and `val_pitch`, the pitch predictor's error (MSE on normalised pitch). `val_pitch` stays near the variance of the targets (about 0.8 on LJSpeech) if the predictor has stopped learning.
 - The first 4 are synthesised from their text alone (predicted durations, pitch and energy) and scored with MCD-DTW against the recording. The MCD uses S2's filterbank mel cepstrum, so its values are not comparable with published MCDs.
 - Written to the run folder:
   - `acoustic.bin`, the model;
@@ -119,5 +124,7 @@ Griffin-Lim speech sounds metallic; the neural vocoder of S7 replaces this step.
 | Monotonic alignment search | a brute-force search over all monotonic paths, on random inputs | identical |
 | The whole model, tiny size, closed-form weights (`tools/ref/acoustic_ref.py`), on the CPU | a hand-written PyTorch copy | every loss term within 5e-16, every gradient within 8e-14, the same durations, 40 Adam steps within 5e-16 |
 | The same on the GPU | the same | float32 precision, no CPU fallback |
+| Pitch targets without outlier frames | the reference, with one 600 Hz frame in the parity batch | part of the parity rows above (the pitch loss is 0.706 with the frame left out, 1.761 with it) |
+| Pitch predictor reset | two resets with the same seed; the model before the reset | identical new weights; Adam moments and step counts cleared; every other parameter and its Adam state unchanged |
 | Reproducibility on the GPU | the same parity run (and the G2P one) a second time | bitwise identical; on LJSpeech, 400 steps resumed at step 200 end with the same log rows and a byte-identical checkpoint |
 | Mel pseudo-inverse | `numpy.linalg.pinv` | within 1e-14 |

@@ -19,7 +19,10 @@ Run_Log :: struct {
 }
 
 // Opens (or creates) `<dir>/log.csv`, creating `dir` if needed, and writes
-// the header if the file is new. False if the folder or file cannot be made.
+// the header if the file is new. An existing log with other columns (a run
+// started before columns were added) is first rewritten with `columns`:
+// values move to their column by name, and columns a row lacks stay empty.
+// False if the folder or file cannot be made or rewritten.
 run_log_open :: proc(dir: string, columns: []string, quiet := false) -> (log: Run_Log, ok: bool) {
 	if os.make_directory_all(dir) != nil && !os.is_dir(dir) {
 		return {}, false
@@ -27,6 +30,9 @@ run_log_open :: proc(dir: string, columns: []string, quiet := false) -> (log: Ru
 	path := strings.concatenate({dir, "/log.csv"}, context.temp_allocator)
 	defer delete(path, context.temp_allocator)
 	is_new := !os.exists(path)
+	if !is_new && !run_log_migrate(path, columns) {
+		return {}, false
+	}
 	f, err := os.open(path, {.Write, .Create, .Append})
 	if err != nil {
 		return {}, false
@@ -42,6 +48,43 @@ run_log_open :: proc(dir: string, columns: []string, quiet := false) -> (log: Ru
 		os.write_string(f, "\n")
 	}
 	return log, true
+}
+
+@(private = "file")
+run_log_migrate :: proc(path: string, columns: []string) -> bool {
+	text, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil {
+		return false
+	}
+	header := strings.join(columns, ",", context.temp_allocator)
+	lines := strings.split_lines(string(text), context.temp_allocator)
+	if len(lines) == 0 || strings.trim_right(lines[0], "\r") == header {
+		return true
+	}
+	old := strings.split(strings.trim_right(lines[0], "\r"), ",", context.temp_allocator)
+	from := make([]int, len(columns), context.temp_allocator) // old index of each column, or -1
+	for c, i in columns {
+		from[i] = -1
+		for o, j in old {if o == c {from[i] = j}}
+	}
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, header)
+	strings.write_byte(&b, '\n')
+	for line in lines[1:] {
+		line := strings.trim_right(line, "\r")
+		if len(line) == 0 {continue}
+		values := strings.split(line, ",", context.temp_allocator)
+		for j, i in from {
+			if i > 0 {strings.write_byte(&b, ',')}
+			if j >= 0 && j < len(values) {strings.write_string(&b, values[j])}
+		}
+		strings.write_byte(&b, '\n')
+	}
+	tmp := strings.concatenate({path, ".tmp"}, context.temp_allocator)
+	if os.write_entire_file(tmp, b.buf[:]) != nil {
+		return false
+	}
+	return replace_file(tmp, path)
 }
 
 run_log_close :: proc(log: ^Run_Log) {
