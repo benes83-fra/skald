@@ -93,6 +93,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	acoustic_pitch_reset_test()
 	free_all(context.temp_allocator)
+	acoustic_encoder_symbols_test()
+	free_all(context.temp_allocator)
 	run_log_columns_test()
 	free_all(context.temp_allocator)
 

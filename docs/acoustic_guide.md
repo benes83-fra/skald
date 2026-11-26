@@ -19,6 +19,7 @@ A FastSpeech 2 (Ren et al. 2021) with the alignment learning of Badlani et al. 2
   - Each block is post-LayerNorm: self-attention with 2 heads and a key-padding mask, then a convolution of kernel 9 to width 1024, ReLU, and a convolution of kernel 1 back to 256.
   - Dropout is 0.2.
   - Sinusoidal positions are added to the symbol embeddings and to the decoder input.
+  - The symbol embeddings start as N(0, 1), as `torch.nn.Embedding` in FastSpeech 2. wotan's default, Uniform(±1/√256), is 20 times weaker than the positional encoding (rms 0.71): the encoder then learns from the positions alone, its output becomes the same for every symbol, every predictor gives one value for all symbols, and speech synthesised from text is unintelligible.
 - **Variance predictors** for duration, pitch and energy:
   - each has two convolutions of kernel 3 (256 channels), each followed by ReLU, LayerNorm and dropout 0.5, then a linear layer to one value per symbol;
   - duration is predicted as log(1 + frames);
@@ -125,6 +126,7 @@ Griffin-Lim speech sounds metallic; the neural vocoder of S7 replaces this step.
 | The whole model, tiny size, closed-form weights (`tools/ref/acoustic_ref.py`), on the CPU | a hand-written PyTorch copy | every loss term within 5e-16, every gradient within 8e-14, the same durations, 40 Adam steps within 5e-16 |
 | The same on the GPU | the same | float32 precision, no CPU fallback |
 | Pitch targets without outlier frames | the reference, with one 600 Hz frame in the parity batch | part of the parity rows above (the pitch loss is 0.706 with the frame left out, 1.761 with it) |
+| Encoder output depends on the symbols | a new base model on 24 random symbol sequences | the encoder output at each position varies by 0.42 of its size over the sequences (wotan's default embeddings: 0.02; the test requires 0.3) |
 | Pitch predictor reset | two resets with the same seed; the model before the reset | identical new weights; Adam moments and step counts cleared; every other parameter and its Adam state unchanged |
 | Reproducibility on the GPU | the same parity run (and the G2P one) a second time | bitwise identical; on LJSpeech, 400 steps resumed at step 200 end with the same log rows and a byte-identical checkpoint |
 | Mel pseudo-inverse | `numpy.linalg.pinv` | within 1e-14 |

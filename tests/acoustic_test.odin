@@ -239,3 +239,52 @@ acoustic_pitch_reset_test :: proc() {
 	check(!acoustic.acoustic_reset_pitch_predictor(&m, &other), "reset accepted an optimizer without the model's parameters")
 	fmt.printfln("    %d pitch predictor tensors renewed; other parameters and their Adam state unchanged", len(pitch))
 }
+
+// A freshly initialised base model's encoder output must depend on the
+// symbols, not only on the positions. With symbol embeddings much weaker than
+// the positional encoding the encoder learns from the positions alone, every
+// predictor then gives the same value for every symbol, and synthesis from
+// text is unintelligible. Measure: at each position, the spread of the
+// encoder output over random symbol sequences relative to its size (0: the
+// same vector for every sequence). wotan's default embeddings,
+// Uniform(+-1/sqrt(d)), give 0.02; N(0, 1) embeddings give 0.42.
+acoustic_encoder_symbols_test :: proc() {
+	fmt.println("acoustic_encoder_symbols_test: a new model's encoder output depends on the symbols")
+	rand.reset(1)
+	m := acoustic.acoustic_model_new()
+	defer acoustic.acoustic_model_free(&m)
+	N :: 24 // sequences
+	S :: 40 // symbols each
+	d := m.cfg.d_model
+	outs := make([][]f64, N, context.temp_allocator)
+	ids := make([]f64, S, context.temp_allocator)
+	ones := make([]f64, S, context.temp_allocator)
+	for &v in ones {v = 1}
+	scope: t.Graph_Scope
+	for n in 0 ..< N {
+		for &v in ids {v = f64(1 + rand.int_max(text.SYMBOL_COUNT - 1))}
+		it := acoustic.konst_new(ids, {1, S, 1, 1}, 1, S)
+		mt := acoustic.konst_new(ones, {1, S, 1, 1}, 1, S)
+		t.graph_begin(&scope, no_grad = true)
+		x := nn.positional_encoding_forward(&m.pos, nn.embedding_layer_forward(&m.embed, it))
+		for &b in m.encoder {x = acoustic.fft_block_forward(&b, x, mt, 0, false)}
+		outs[n] = make([]f64, S * d, context.temp_allocator)
+		copy(outs[n], t.tensor_values(x))
+		t.graph_end(&scope)
+		t.tensor_free(it)
+		t.tensor_free(mt)
+	}
+	dev, size := 0.0, 0.0
+	for i in 0 ..< S * d {
+		mean := 0.0
+		for n in 0 ..< N {mean += outs[n][i]}
+		mean /= N
+		for n in 0 ..< N {
+			dev += (outs[n][i] - mean) * (outs[n][i] - mean)
+			size += outs[n][i] * outs[n][i]
+		}
+	}
+	spread := math.sqrt(dev / size)
+	check(spread > 0.3, "encoder output spread over symbol sequences %.3f, expected > 0.3", spread)
+	fmt.printfln("    encoder output spread over %d random symbol sequences: %.3f of its size", N, spread)
+}
