@@ -52,6 +52,15 @@ commands:
       --fresh          start over even if DIR has a checkpoint
       --reset-pitch    resume with a new, untrained pitch predictor
       --cpu            train on the CPU even if a GPU is available
+  tts-fit-pitch [options]            fit a new pitch predictor to a trained
+                                     acoustic model, the rest frozen, stopping
+                                     early on the validation error
+      --model FILE     model (default <data root>/runs/acoustic/acoustic.bin)
+      --data DIR       prepared dataset (default <data root>/prepared/ljspeech)
+      --out DIR        output folder (default <data root>/runs/acoustic/pitch_fit):
+                       acoustic.bin (the best fit) and log.csv; a fit starts over
+      --hours H        stop after H hours
+      --cpu            train on the CPU even if a GPU is available
   say [options] TEXT...              synthesise TEXT to a WAV file (Griffin-Lim)
       --model FILE     acoustic model (default <data root>/runs/acoustic/acoustic.bin)
       -o FILE          output (default say.wav)
@@ -89,6 +98,8 @@ main :: proc() {
 		code = cmd_dataset_info(args[1:])
 	case "tts-train":
 		code = cmd_tts_train(args[1:])
+	case "tts-fit-pitch":
+		code = cmd_tts_fit_pitch(args[1:])
 	case "say":
 		code = cmd_say(args[1:])
 	case:
@@ -598,6 +609,102 @@ cmd_tts_train :: proc(args: []string) -> int {
 	} else {
 		fmt.printfln("done at step %d", r.step)
 	}
+	return 0
+}
+
+cmd_tts_fit_pitch :: proc(args: []string) -> int {
+	root := data.data_root(context.temp_allocator)
+	data_dir := train.run_file(root, "prepared/ljspeech", context.temp_allocator)
+	model := train.run_file(root, "runs/acoustic/acoustic.bin", context.temp_allocator)
+	dir := train.run_file(root, "runs/acoustic/pitch_fit", context.temp_allocator)
+	tcfg := acoustic.ACOUSTIC_TRAIN_DEFAULT
+	fcfg := acoustic.PITCH_FIT_DEFAULT
+	cpu_only := false
+	for i := 0; i < len(args); i += 1 {
+		value := i + 1 < len(args) ? args[i + 1] : ""
+		switch args[i] {
+		case "--model":
+			model = value
+			i += 1
+		case "--data":
+			data_dir = value
+			i += 1
+		case "--out":
+			dir = value
+			i += 1
+		case "--hours":
+			h, _ := strconv.parse_f64(value)
+			fcfg.max_seconds = 3600 * h
+			i += 1
+		case "--cpu":
+			cpu_only = true
+		case:
+			fmt.eprintfln("skald tts-fit-pitch: unknown option %q", args[i])
+			return 2
+		}
+	}
+	ds, dok := data.dataset_open(data_dir)
+	if !dok {
+		fmt.eprintfln("skald tts-fit-pitch: no prepared dataset in %s (skald prepare ljspeech)", data_dir)
+		return 1
+	}
+	defer data.dataset_close(&ds)
+	m, step, mok := acoustic.acoustic_load(model)
+	if !mok {
+		fmt.eprintfln("skald tts-fit-pitch: cannot load %s", model)
+		return 1
+	}
+	defer acoustic.acoustic_model_free(&m)
+	if !train.make_run_dir(dir) {
+		fmt.eprintfln("skald tts-fit-pitch: cannot create %s", dir)
+		return 1
+	}
+	out := train.run_file(dir, "acoustic.bin", context.temp_allocator)
+	log_path := train.run_file(dir, "log.csv", context.temp_allocator)
+	for p in ([]string{out, log_path}) {
+		if os.exists(p) && os.remove(p) != nil {
+			fmt.eprintfln("skald tts-fit-pitch: cannot replace %s", p)
+			return 1
+		}
+	}
+	rand.reset(fcfg.seed)
+	if !acoustic.acoustic_reset_pitch_predictor(&m) {
+		fmt.eprintln("skald tts-fit-pitch: cannot reset the pitch predictor")
+		return 1
+	}
+	opt := nn.adam_new(fcfg.learning_rate, 0.9, 0.98, 1e-9)
+	defer nn.adam_free(&opt)
+	pitch := make([dynamic]^t.Tensor, context.temp_allocator)
+	acoustic.predictor_parameters(&pitch, &m.pitch)
+	for p in pitch {nn.adam_add_param(&opt, p)}
+	on_gpu := open_gpu(cpu_only)
+	defer if on_gpu {
+		gpu.shutdown()
+	}
+	prev_masks := t.set_dropout_masks(.Counter)
+	defer t.set_dropout_masks(prev_masks)
+	if on_gpu {
+		ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
+		gpu.to_device(ps[:])
+	}
+	fmt.printfln("fitting a new pitch predictor to %s (step %d); data %s; output %s", model, step, data_dir, out)
+	log, log_ok := train.run_log_open(dir, acoustic.PITCH_FIT_LOG_COLUMNS)
+	if !log_ok {
+		fmt.eprintfln("skald tts-fit-pitch: cannot write the log in %s", dir)
+		return 1
+	}
+	defer train.run_log_close(&log)
+	r, rok := acoustic.acoustic_fit_pitch(&m, &opt, &ds, tcfg, fcfg, &log, out, step)
+	if !rok {
+		fmt.eprintln("skald tts-fit-pitch: fit failed (reading a batch or writing the model)")
+		return 1
+	}
+	reason := r.early_stop ? "no improvement" : "step or time limit"
+	if r.best_step == 0 {
+		fmt.printfln("stopped after %d steps (%s) before the first validation; nothing saved", r.steps, reason)
+		return 1
+	}
+	fmt.printfln("stopped after %d steps (%s); best validation pitch error %.4f at step %d, saved to %s", r.steps, reason, r.best_val, r.best_step, out)
 	return 0
 }
 

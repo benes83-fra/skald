@@ -48,6 +48,7 @@ skald g2p-eval --split test               # phoneme and word error rates of the 
 skald prepare ljspeech                    # prepare a dataset into <data root>/prepared/ljspeech; resumes
 skald dataset-info <folder>               # summary of a prepared dataset
 skald tts-train --hours 8                 # train the acoustic model for one session; run again to continue
+skald tts-fit-pitch                       # fit a new pitch predictor to a trained model, stopping early
 skald say "Some text." -o out.wav         # synthesise speech (Griffin-Lim)
 ```
 
@@ -115,6 +116,7 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `tests` | `acoustic_parity_test` | the acoustic model equals a PyTorch copy with the same weights: the aligner's durations, every loss term (5e-16), every gradient (8e-14) and 40 Adam steps |
 | `tests` | `acoustic_resume_test` | acoustic training (with dropout) resumed from a checkpoint ends with bit-identical parameters |
 | `tests` | `acoustic_pitch_reset_test` | the pitch predictor reset renews only the pitch predictor and clears only its Adam state |
+| `tests` | `acoustic_pitch_fit_test` | the pitch-fit loss equals the full forward pass's pitch term, and only the pitch predictor gets gradients |
 | `tests` | `acoustic_encoder_symbols_test` | a new base model's encoder output depends on the symbols, not only on the positions |
 | `tests` | `run_log_columns_test` | a run log with other columns is rewritten under the new header, values kept by column name |
 | `gpu_tests` | `gpu_mlp_training_test` | the same steps on the GPU agree with torch to 1e-5 (the GPU computes in f32), with no CPU fallback |

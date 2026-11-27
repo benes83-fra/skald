@@ -90,6 +90,24 @@ Running the same command again continues from the checkpoint in the run folder; 
 
 `acoustic_train` is the library form of the command.
 
+## Fitting the pitch predictor
+
+In a long run the pitch predictor overfits: its training error keeps falling while `val_pitch` rises. On LJSpeech, `val_pitch` was lowest (0.61) at step 10,000 and rose to 0.72 by step 40,000, while the mel scores were still improving. `tts-fit-pitch` replaces the pitch predictor of a trained model with one fitted on its own and stopped early:
+
+```
+skald tts-fit-pitch                       # <data root>/runs/acoustic/acoustic.bin into <data root>/runs/acoustic/pitch_fit
+skald say --model <data root>/runs/acoustic/pitch_fit/acoustic.bin "Some text." -o out.wav
+```
+
+- The pitch predictor gets new random weights; every other parameter is frozen. `pitch_fit_forward` detaches the encoder output (computed without dropout) before the predictor, so only the predictor gets gradients. Its targets are those of `acoustic_forward`, from the aligner's durations.
+- Adam (β 0.9 / 0.98) at 5e-4 after a 500-step linear warmup, batches and gradient clipping as in training, pitch loss only.
+- Every 500 steps the error is measured over the whole validation split, without dropout. The model is saved to `pitch_fit/acoustic.bin` whenever the error is the lowest so far.
+- It stops after 6 validations without improvement, after 30,000 steps, or after `--hours`.
+- `pitch_fit/log.csv` has the training and validation error of each validation.
+- A fit always starts over and replaces both files. The training run's `checkpoint.bin` and `acoustic.bin` are not touched: training continues with its own pitch predictor, and the fit is repeated on a later model.
+
+`acoustic_fit_pitch` is the library form of the command.
+
 ## Synthesis
 
 ```

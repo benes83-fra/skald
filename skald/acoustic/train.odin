@@ -328,3 +328,167 @@ plot_alignment :: proc(run_dir: string, step: int, log_attn: []f64, T, S: int) {
 	}
 	train.write_gray_png(train.run_file(run_dir, fmt.tprintf("align_%07d.png", step), context.temp_allocator), px, T, H)
 }
+
+// Fitting a new pitch predictor to a trained model (acoustic_fit_pitch). The
+// pitch predictor overfits in a long training run (its validation error rises
+// while its training error keeps falling) because it trains as long as the
+// mel decoder needs. The fit trains a new one with the rest of the model
+// frozen and stops early on the validation error.
+Pitch_Fit_Config :: struct {
+	max_steps:     int,
+	learning_rate: f64, // after a linear warmup
+	warmup_steps:  int,
+	eval_every:    int, // validation over the whole validation split
+	patience:      int, // validations without improvement before stopping
+	max_seconds:   f64, // > 0: stop after this long
+	seed:          u64,
+}
+
+PITCH_FIT_DEFAULT :: Pitch_Fit_Config {
+	max_steps     = 30000,
+	learning_rate = 5e-4,
+	warmup_steps  = 500,
+	eval_every    = 500,
+	patience      = 6,
+	seed          = 1,
+}
+
+PITCH_FIT_LOG_COLUMNS := []string{"step", "epoch", "pitch", "lr", "val_pitch", "best_val_pitch", "seconds"}
+
+Pitch_Fit_Result :: struct {
+	steps:      int, // steps run
+	best_step:  int, // step of the saved pitch predictor (0: none saved)
+	best_val:   f64, // its validation error (normalised pitch MSE)
+	early_stop: bool, // stopped by the patience rule
+}
+
+// Trains the model's pitch predictor alone (its parameters registered with
+// `opt`, moved to the device by the caller) with pitch_fit_forward on the
+// training split of `ds` (split and batches as tcfg), validates on the whole
+// validation split every fcfg.eval_every steps, and saves the model to
+// `out_path` (with `model_step` as its step) whenever the validation error
+// is the lowest so far. Stops after fcfg.patience validations without
+// improvement, fcfg.max_steps steps or fcfg.max_seconds. The rest of the
+// model is unchanged; `m` ends with the last pitch predictor, not the best:
+// load `out_path` for that.
+acoustic_fit_pitch :: proc(
+	m: ^Acoustic_Model,
+	opt: ^nn.Adam,
+	ds: ^data.Dataset,
+	tcfg: Train_Config,
+	fcfg: Pitch_Fit_Config,
+	log: ^train.Run_Log,
+	out_path: string,
+	model_step := 0,
+) -> (result: Pitch_Fit_Result, ok: bool) {
+	train_idx, val_idx := acoustic_split(ds, tcfg)
+	defer delete(train_idx)
+	defer delete(val_idx)
+	if len(train_idx) == 0 || len(val_idx) == 0 {
+		return {}, false
+	}
+	slice.sort(val_idx[:])
+	bcfg := data.BATCH_DEFAULT
+	bcfg.max_frames = tcfg.max_frames
+	bcfg.max_size = tcfg.max_size
+	bcfg.seed = fcfg.seed
+	on_device := t.tensor_is_on_device(m.embed.weight)
+	epoch, base := 0, 0
+	plan := data.epoch_batches(ds, train_idx[:], bcfg, 0)
+	defer data.batch_plan_destroy(&plan)
+
+	scope: t.Graph_Scope
+	defer t.graph_scope_destroy(&scope)
+	scratch: virtual.Arena
+	_ = virtual.arena_init_growing(&scratch)
+	defer virtual.arena_destroy(&scratch)
+	session := time.tick_now()
+	result.best_val = -1
+	since_best := 0
+	sum, count := 0.0, 0
+	step := 0
+	for step < fcfg.max_steps {
+		context.temp_allocator = virtual.arena_allocator(&scratch)
+		if step - base >= data.batch_count(plan) {
+			base += data.batch_count(plan)
+			epoch += 1
+			data.batch_plan_destroy(&plan)
+			plan = data.epoch_batches(ds, train_idx[:], bcfg, epoch)
+		}
+		db, bok := data.batch_load(ds, data.batch_indices(plan, step - base), context.temp_allocator)
+		if !bok {
+			return result, false
+		}
+		ab := acoustic_batch_make(&db, m.cfg, on_device)
+		rand.reset(fcfg.seed * 7919 + u64(step) + 1)
+		t.graph_begin(&scope)
+		nn.adam_zero_grad(opt)
+		L := pitch_fit_forward(m, &ab, true, context.temp_allocator)
+		t.tensor_backward(L)
+		sum += t.tensor_item(L)
+		count += 1
+		t.graph_end(&scope)
+		acoustic_batch_free(&ab)
+		nn.clip_grad_norm(opt, tcfg.clip_norm)
+		opt.learning_rate = fcfg.learning_rate * min(1, f64(step + 1) / f64(max(fcfg.warmup_steps, 1)))
+		nn.adam_step(opt)
+		step += 1
+
+		val := -1.0
+		if step % fcfg.eval_every == 0 {
+			val = validate_pitch(m, ds, val_idx[:], bcfg, &scope)
+			if result.best_val < 0 || val < result.best_val {
+				result.best_val, result.best_step = val, step
+				since_best = 0
+				if !acoustic_save(m, out_path, nil, model_step) {
+					return result, false
+				}
+			} else {
+				since_best += 1
+			}
+			train.run_log_row(
+				log,
+				f64(step),
+				f64(epoch) + f64(step - base) / f64(max(data.batch_count(plan), 1)),
+				sum / f64(max(count, 1)),
+				opt.learning_rate,
+				val,
+				result.best_val,
+				train.elapsed_seconds(log^),
+			)
+			sum, count = 0, 0
+		}
+		virtual.arena_free_all(&scratch)
+		if fcfg.patience > 0 && since_best >= fcfg.patience {
+			result.early_stop = true
+			break
+		}
+		if fcfg.max_seconds > 0 && time.duration_seconds(time.tick_since(session)) >= fcfg.max_seconds {
+			break
+		}
+	}
+	result.steps = step
+	return result, true
+}
+
+// The pitch predictor's error (normalised pitch MSE, without dropout) over
+// `idx`, the mean over utterances.
+@(private = "file")
+validate_pitch :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, idx: []int, bcfg: data.Batch_Config, scope: ^t.Graph_Scope) -> f64 {
+	on_device := t.tensor_is_on_device(m.embed.weight)
+	plan := data.epoch_batches(ds, idx, bcfg, 0, context.temp_allocator)
+	sum, n := 0.0, 0.0
+	for b in 0 ..< data.batch_count(plan) {
+		ids := data.batch_indices(plan, b)
+		db, ok := data.batch_load(ds, ids, context.temp_allocator)
+		if !ok {continue}
+		ab := acoustic_batch_make(&db, m.cfg, on_device)
+		t.graph_begin(scope, no_grad = true)
+		L := pitch_fit_forward(m, &ab, false, context.temp_allocator)
+		sum += f64(len(ids)) * t.tensor_item(L)
+		n += f64(len(ids))
+		t.graph_end(scope)
+		acoustic_batch_free(&ab)
+	}
+	return sum / max(n, 1)
+}

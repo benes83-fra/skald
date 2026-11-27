@@ -173,10 +173,73 @@ LOSS_WEIGHTS_DEFAULT :: Loss_Weights {
 // the host slices of the result are allocated with `allocator`.
 acoustic_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, w: Loss_Weights, training: bool, scope: ^t.Graph_Scope, allocator := context.allocator) -> (out: Acoustic_Losses) {
 	cfg := m.cfg
-	B, S, T, d := ab.B, ab.S, ab.T, cfg.d_model
-	on_device := t.tensor_is_on_device(m.embed.weight)
 	emb := nn.embedding_layer_forward(&m.embed, ab.ids) // [B, S, d]
+	dur_target, pitch_target, energy_target := align_and_targets(m, ab, emb, true, w.bin > 0, &out, allocator)
 
+	// encoder and variance adaptor
+	x := nn.positional_encoding_forward(&m.pos, emb)
+	for &b in m.encoder {x = fft_block_forward(&b, x, ab.src_key_mask, cfg.dropout, training)}
+	dur_pred := predictor_forward(&m.duration, x, cfg.pred_dropout, training)
+	pitch_pred := predictor_forward(&m.pitch, x, cfg.pred_dropout, training)
+	x = t.tensor_add(x, nn.conv1d_layer_forward(&m.pitch_embed, pitch_target))
+	energy_pred := predictor_forward(&m.energy, x, cfg.pred_dropout, training)
+	x = t.tensor_add(x, nn.conv1d_layer_forward(&m.energy_embed, energy_target))
+
+	// length regulator, decoder, postnet
+	y, _ := t.tensor_length_regulate(x, out.durations, ab.T, allocator = t.graph_allocator(scope))
+	y = nn.positional_encoding_forward(&m.pos, y)
+	for &b in m.decoder {y = fft_block_forward(&b, y, ab.mel_key_mask, cfg.dropout, training)}
+	mel := t.tensor_reshape(nn.linear_forward(&m.mel_out, y), ab.mel.shape)
+	post := postnet_forward(m, mel, training)
+
+	sq :: proc(a, b: ^t.Tensor) -> ^t.Tensor {d := t.tensor_sub(a, b); return t.tensor_mul(d, d)}
+	l1 :: proc(a, b: ^t.Tensor) -> ^t.Tensor {return t.tensor_abs(t.tensor_sub(a, b))}
+	out.mel = t.tensor_masked_mean(l1(mel, ab.mel), ab.mel_mask)
+	out.postnet = t.tensor_masked_mean(l1(post, ab.mel), ab.mel_mask)
+	out.duration = t.tensor_masked_mean(sq(t.tensor_reshape(dur_pred, dur_target.shape), dur_target), ab.src_mask)
+	out.pitch = t.tensor_masked_mean(sq(t.tensor_reshape(pitch_pred, pitch_target.shape), pitch_target), ab.src_mask)
+	out.energy = t.tensor_masked_mean(sq(t.tensor_reshape(energy_pred, energy_target.shape), energy_target), ab.src_mask)
+	total := t.tensor_scale(out.mel, w.mel)
+	total = t.tensor_add(total, t.tensor_scale(out.postnet, w.postnet))
+	total = t.tensor_add(total, t.tensor_scale(out.duration, w.duration))
+	total = t.tensor_add(total, t.tensor_scale(out.pitch, w.pitch))
+	total = t.tensor_add(total, t.tensor_scale(out.energy, w.energy))
+	total = t.tensor_add(total, t.tensor_scale(out.forward_sum, w.forward_sum))
+	if out.bin != nil {
+		total = t.tensor_add(total, t.tensor_scale(out.bin, w.bin))
+	}
+	out.total = total
+	return out
+}
+
+// The pitch predictor's loss alone, for fitting a new pitch predictor to a
+// trained model (acoustic_fit_pitch): the targets as in acoustic_forward, the
+// encoder without dropout, and its output detached, so only the pitch
+// predictor gets gradients. Without `training` (no dropout) the result equals
+// acoustic_forward's pitch term with training off. Call inside a graph scope.
+pitch_fit_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, training: bool, allocator := context.allocator) -> ^t.Tensor {
+	cfg := m.cfg
+	emb := nn.embedding_layer_forward(&m.embed, ab.ids)
+	out: Acoustic_Losses
+	_, pitch_target, _ := align_and_targets(m, ab, emb, false, false, &out, allocator)
+	x := nn.positional_encoding_forward(&m.pos, emb)
+	for &b in m.encoder {x = fft_block_forward(&b, x, ab.src_key_mask, cfg.dropout, false)}
+	x = t.tensor_detach(x)
+	pred := predictor_forward(&m.pitch, x, cfg.pred_dropout, training)
+	d := t.tensor_sub(t.tensor_reshape(pred, pitch_target.shape), pitch_target)
+	return t.tensor_masked_mean(t.tensor_mul(d, d), ab.src_mask)
+}
+
+// The aligner part of the forward pass and the per-symbol targets: soft
+// attention, MAS durations (into out.durations and out.log_attn) and, with
+// `losses`, the forward-sum loss and with `bin` also the binarisation loss
+// (out.forward_sum, out.bin); returned are the duration, pitch and energy
+// targets of the durations.
+@(private)
+align_and_targets :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, emb: ^t.Tensor, losses, bin: bool, out: ^Acoustic_Losses, allocator := context.allocator) -> (dur_target, pitch_target, energy_target: ^t.Tensor) {
+	cfg := m.cfg
+	B, S, T := ab.B, ab.S, ab.T
+	on_device := t.tensor_is_on_device(m.embed.weight)
 	// aligner
 	a := &m.aligner
 	keys := nn.conv1d_layer_forward(&a.key2, t.tensor_relu(nn.conv1d_layer_forward(&a.key1, emb)))
@@ -207,11 +270,13 @@ acoustic_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, w: Loss_Weight
 		attn.shape = {tk, sk, 1, 1}
 
 		// forward-sum: CTC with a blank of log-probability -1 before the symbols
-		padded := t.tensor_concat({ab.blank[k], attn}, 1) // [T_b, S_b + 1]
-		lp := t.tensor_log_softmax(padded)
-		lp = t.tensor_reshape(lp, {1, tk, sk + 1, 1})
-		fs := t.tensor_ctc_loss(lp, ab.ctc_targets[k], {tk}, {sk}, blank = 0)
-		fs_sum = fs if fs_sum == nil else t.tensor_add(fs_sum, fs)
+		if losses {
+			padded := t.tensor_concat({ab.blank[k], attn}, 1) // [T_b, S_b + 1]
+			lp := t.tensor_log_softmax(padded)
+			lp = t.tensor_reshape(lp, {1, tk, sk + 1, 1})
+			fs := t.tensor_ctc_loss(lp, ab.ctc_targets[k], {tk}, {sk}, blank = 0)
+			fs_sum = fs if fs_sum == nil else t.tensor_add(fs_sum, fs)
+		}
 
 		// soft attention (log) and the hard alignment through it
 		soft := t.tensor_log_softmax(attn)
@@ -221,7 +286,7 @@ acoustic_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, w: Loss_Weight
 		copy(out.log_attn[k], vals[:tk * sk])
 		dur := monotonic_alignment(out.log_attn[k], tk, sk, context.temp_allocator)
 		copy(out.durations[k * S:], dur)
-		if w.bin > 0 {
+		if losses && bin {
 			hard := make([]f64, tk * sk, context.temp_allocator)
 			at := 0
 			for s in 0 ..< sk {
@@ -238,7 +303,12 @@ acoustic_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, w: Loss_Weight
 			hard_total += tk
 		}
 	}
-	out.forward_sum = t.tensor_scale(fs_sum, 1 / f64(B))
+	if losses {
+		out.forward_sum = t.tensor_scale(fs_sum, 1 / f64(B))
+	}
+	if bin_sum != nil {
+		out.bin = t.tensor_scale(bin_sum, -1 / f64(hard_total))
+	}
 
 	// targets per symbol from the durations: log(1 + frames), and the mean
 	// pitch (voiced frames) and energy over each symbol's frames, normalised
@@ -264,48 +334,12 @@ acoustic_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, w: Loss_Weight
 			energy_t[k * S + s] = dd > 0 ? (e_sum / f64(dd) - m.energy_mean) / m.energy_std : 0
 		}
 	}
-	dur_target := konst(ab, log_dur, {B, S, 1, 1})
-	pitch_target := konst(ab, pitch_t, {B, S, 1, 1})
-	energy_target := konst(ab, energy_t, {B, S, 1, 1})
+	dur_target = konst(ab, log_dur, {B, S, 1, 1})
+	pitch_target = konst(ab, pitch_t, {B, S, 1, 1})
+	energy_target = konst(ab, energy_t, {B, S, 1, 1})
 	if on_device {gpu.to_device([]^t.Tensor{dur_target, pitch_target, energy_target})}
 
-	// encoder and variance adaptor
-	x := nn.positional_encoding_forward(&m.pos, emb)
-	for &b in m.encoder {x = fft_block_forward(&b, x, ab.src_key_mask, cfg.dropout, training)}
-	dur_pred := predictor_forward(&m.duration, x, cfg.pred_dropout, training)
-	pitch_pred := predictor_forward(&m.pitch, x, cfg.pred_dropout, training)
-	x = t.tensor_add(x, nn.conv1d_layer_forward(&m.pitch_embed, pitch_target))
-	energy_pred := predictor_forward(&m.energy, x, cfg.pred_dropout, training)
-	x = t.tensor_add(x, nn.conv1d_layer_forward(&m.energy_embed, energy_target))
-
-	// length regulator, decoder, postnet
-	y, _ := t.tensor_length_regulate(x, out.durations, T, allocator = t.graph_allocator(scope))
-	y = nn.positional_encoding_forward(&m.pos, y)
-	for &b in m.decoder {y = fft_block_forward(&b, y, ab.mel_key_mask, cfg.dropout, training)}
-	mel := t.tensor_reshape(nn.linear_forward(&m.mel_out, y), ab.mel.shape)
-	post := postnet_forward(m, mel, training)
-
-	sq :: proc(a, b: ^t.Tensor) -> ^t.Tensor {d := t.tensor_sub(a, b); return t.tensor_mul(d, d)}
-	l1 :: proc(a, b: ^t.Tensor) -> ^t.Tensor {return t.tensor_abs(t.tensor_sub(a, b))}
-	out.mel = t.tensor_masked_mean(l1(mel, ab.mel), ab.mel_mask)
-	out.postnet = t.tensor_masked_mean(l1(post, ab.mel), ab.mel_mask)
-	out.duration = t.tensor_masked_mean(sq(t.tensor_reshape(dur_pred, dur_target.shape), dur_target), ab.src_mask)
-	out.pitch = t.tensor_masked_mean(sq(t.tensor_reshape(pitch_pred, pitch_target.shape), pitch_target), ab.src_mask)
-	out.energy = t.tensor_masked_mean(sq(t.tensor_reshape(energy_pred, energy_target.shape), energy_target), ab.src_mask)
-	if bin_sum != nil {
-		out.bin = t.tensor_scale(bin_sum, -1 / f64(hard_total))
-	}
-	total := t.tensor_scale(out.mel, w.mel)
-	total = t.tensor_add(total, t.tensor_scale(out.postnet, w.postnet))
-	total = t.tensor_add(total, t.tensor_scale(out.duration, w.duration))
-	total = t.tensor_add(total, t.tensor_scale(out.pitch, w.pitch))
-	total = t.tensor_add(total, t.tensor_scale(out.energy, w.energy))
-	total = t.tensor_add(total, t.tensor_scale(out.forward_sum, w.forward_sum))
-	if out.bin != nil {
-		total = t.tensor_add(total, t.tensor_scale(out.bin, w.bin))
-	}
-	out.total = total
-	return out
+	return
 }
 
 fft_block_forward :: proc(b: ^FFT_Block, x, key_mask: ^t.Tensor, p: f64, training: bool) -> ^t.Tensor {

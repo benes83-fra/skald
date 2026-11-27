@@ -240,6 +240,51 @@ acoustic_pitch_reset_test :: proc() {
 	fmt.printfln("    %d pitch predictor tensors renewed; other parameters and their Adam state unchanged", len(pitch))
 }
 
+// The pitch-fit forward pass (acoustic_fit_pitch) gives the same pitch loss
+// as the full forward pass without dropout, and gradients only to the pitch
+// predictor: the rest of the model stays frozen.
+acoustic_pitch_fit_test :: proc() {
+	fmt.println("acoustic_pitch_fit_test: the pitch-fit loss equals the pitch term and trains only the pitch predictor")
+	m := common.acoustic_parity_model()
+	defer acoustic.acoustic_model_free(&m)
+	db := common.acoustic_parity_batch(context.temp_allocator)
+	ab := acoustic.acoustic_batch_make(&db, m.cfg, false)
+	defer acoustic.acoustic_batch_free(&ab)
+	scope: t.Graph_Scope
+	defer t.graph_scope_destroy(&scope)
+
+	t.graph_begin(&scope, no_grad = true)
+	full := t.tensor_item(acoustic.acoustic_forward(&m, &ab, common.ACOUSTIC_PARITY_WEIGHTS, false, &scope, context.temp_allocator).pitch)
+	t.graph_end(&scope)
+
+	ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
+	pitch := make([dynamic]^t.Tensor, context.temp_allocator)
+	acoustic.predictor_parameters(&pitch, &m.pitch)
+	opt := nn.adam_new(1e-3)
+	defer nn.adam_free(&opt)
+	for p in ps {nn.adam_add_param(&opt, p)}
+	nn.adam_zero_grad(&opt)
+	t.graph_begin(&scope)
+	L := acoustic.pitch_fit_forward(&m, &ab, false, context.temp_allocator)
+	fit := t.tensor_item(L)
+	t.tensor_backward(L)
+	t.graph_end(&scope)
+	check(abs(fit - full) <= 1e-12 * abs(full), "pitch-fit loss %v, full forward pitch term %v", fit, full)
+
+	pitch_grad, other_grad := 0.0, 0.0
+	for p in ps {
+		is_pitch := false
+		for q in pitch {is_pitch ||= q == p}
+		g := t.tensor_grad_values(p)
+		s := 0.0
+		for v in g {s += abs(v)}
+		if is_pitch {pitch_grad += s} else {other_grad += s}
+	}
+	check(pitch_grad > 0, "the pitch predictor got no gradient")
+	check(other_grad == 0, "other parameters got gradients (sum of |g| %v)", other_grad)
+	fmt.printfln("    loss %.6f (full forward %.6f); pitch predictor |g| %.3g, other parameters |g| %v", fit, full, pitch_grad, other_grad)
+}
+
 // A freshly initialised base model's encoder output must depend on the
 // symbols, not only on the positions. With symbol embeddings much weaker than
 // the positional encoding the encoder learns from the positions alone, every
