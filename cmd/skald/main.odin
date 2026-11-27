@@ -11,6 +11,9 @@ import audio "../../skald/audio"
 import data "../../skald/data"
 import text "../../skald/text"
 import train "../../skald/train"
+import dsp "../../skald/dsp"
+import vocoder "../../skald/vocoder"
+import util "../../wotan/wotan/util"
 import "core:fmt"
 import "core:math/rand"
 import "core:os"
@@ -62,11 +65,29 @@ commands:
       --hours H        stop after H hours
       --eval           only print the model's pitch error on the validation split
       --cpu            train on the CPU even if a GPU is available
-  say [options] TEXT...              synthesise TEXT to a WAV file (Griffin-Lim)
+  say [options] TEXT...              synthesise TEXT to a WAV file
       --model FILE     acoustic model (default <data root>/runs/acoustic/acoustic.bin)
+      --vocoder FILE   neural vocoder (vocoder.bin); without it Griffin-Lim
       -o FILE          output (default say.wav)
       --pace X         speaking pace, > 1 slower (default 1)
       --iters N        Griffin-Lim iterations (default 64)
+      --cpu            run on the CPU
+  voc-train [options]                train the vocoder; a checkpoint in the run
+                                     folder is resumed
+      --data DIR       training audio: the .wav, .flac and .mp3 files under DIR
+                       (default <data root>/LibriTTS_R/train-clean-100)
+      --val DIR        held-out audio (default <data root>/LibriTTS_R/dev-clean)
+      --out DIR        run folder (default <data root>/runs/vocoder)
+      --steps N        total steps, the length of the cosine schedule (default 300000)
+      --batch N        segments per step (default 4)
+      --hours H        stop after H hours with a checkpoint (one session)
+      --fresh          start over even if DIR has a checkpoint
+      --cpu            train on the CPU even if a GPU is available
+  vocode [options] FILE              copy synthesis: the log-mel of an audio
+                                     file back to audio through the vocoder
+      --model FILE     vocoder (default <data root>/runs/vocoder/vocoder.bin)
+      -o FILE          output (default vocode.wav)
+      --threads N      CPU threads (default: one per core)
       --cpu            run on the CPU
   --version                          print the version
   --help                             print this help
@@ -103,6 +124,10 @@ main :: proc() {
 		code = cmd_tts_fit_pitch(args[1:])
 	case "say":
 		code = cmd_say(args[1:])
+	case "voc-train":
+		code = cmd_voc_train(args[1:])
+	case "vocode":
+		code = cmd_vocode(args[1:])
 	case:
 		fmt.eprintfln("skald: unknown command %q", args[0])
 		fmt.eprint(USAGE)
@@ -734,6 +759,7 @@ cmd_say :: proc(args: []string) -> int {
 	pace := 1.0
 	iters := 64
 	cpu_only := false
+	voc_path := ""
 	words := make([dynamic]string, context.temp_allocator)
 	for i := 0; i < len(args); i += 1 {
 		value := i + 1 < len(args) ? args[i + 1] : ""
@@ -749,6 +775,9 @@ cmd_say :: proc(args: []string) -> int {
 			i += 1
 		case "--iters":
 			iters, _ = strconv.parse_int(value)
+			i += 1
+		case "--vocoder":
+			voc_path = value
 			i += 1
 		case "--cpu":
 			cpu_only = true
@@ -785,6 +814,18 @@ cmd_say :: proc(args: []string) -> int {
 		return 1
 	}
 	defer acoustic.acoustic_model_free(&m)
+	voc: vocoder.Generator
+	if voc_path != "" {
+		vok: bool
+		voc, _, vok = vocoder.generator_load(voc_path)
+		if !vok {
+			fmt.eprintfln("skald say: cannot load the vocoder %s", voc_path)
+			return 1
+		}
+	}
+	defer if voc_path != "" {
+		vocoder.generator_free(&voc)
+	}
 	on_gpu := open_gpu(cpu_only)
 	defer if on_gpu {
 		gpu.shutdown()
@@ -792,6 +833,12 @@ cmd_say :: proc(args: []string) -> int {
 	if on_gpu {
 		ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
 		gpu.to_device(ps[:])
+		if voc_path != "" {
+			vp := vocoder.generator_parameters(&voc, context.temp_allocator)
+			gpu.to_device(vp[:])
+			vc := vocoder.generator_constants(&voc)
+			gpu.to_device(vc[:])
+		}
 	}
 	start := time.tick_now()
 	syn, sok := acoustic.synthesize(&m, r.symbols, pace)
@@ -800,7 +847,7 @@ cmd_say :: proc(args: []string) -> int {
 		return 1
 	}
 	defer acoustic.synthesis_destroy(&syn)
-	samples := acoustic.mel_to_audio(syn.mel, iters)
+	samples := voc_path != "" ? vocoder.vocode(&voc, syn.mel) : acoustic.mel_to_audio(syn.mel, iters)
 	defer delete(samples)
 	a := audio.audio_make(len(samples), 1, 24000)
 	defer audio.audio_destroy(&a)
@@ -811,7 +858,198 @@ cmd_say :: proc(args: []string) -> int {
 		return 1
 	}
 	secs := f64(len(samples)) / 24000
-	fmt.printfln("%s: %.2f s of audio from model %s (step %d), %.2f s to synthesise", out, secs, model, step, time.duration_seconds(time.tick_since(start)))
+	fmt.printfln("%s: %.2f s of audio from model %s (step %d) through %s, %.2f s to synthesise", out, secs, model, step, voc_path != "" ? voc_path : "Griffin-Lim", time.duration_seconds(time.tick_since(start)))
 	fmt.println(text.symbols_to_string(r.symbols, context.temp_allocator))
+	return 0
+}
+
+cmd_voc_train :: proc(args: []string) -> int {
+	root := data.data_root(context.temp_allocator)
+	train_dir := train.run_file(root, "LibriTTS_R/train-clean-100", context.temp_allocator)
+	val_dir := train.run_file(root, "LibriTTS_R/dev-clean", context.temp_allocator)
+	dir := train.run_file(root, "runs/vocoder", context.temp_allocator)
+	cfg := vocoder.VOCODER_TRAIN_DEFAULT
+	fresh, cpu_only := false, false
+	for i := 0; i < len(args); i += 1 {
+		value := i + 1 < len(args) ? args[i + 1] : ""
+		switch args[i] {
+		case "--data":
+			train_dir = value
+			i += 1
+		case "--val":
+			val_dir = value
+			i += 1
+		case "--out":
+			dir = value
+			i += 1
+		case "--steps":
+			cfg.steps, _ = strconv.parse_int(value)
+			i += 1
+		case "--batch":
+			cfg.batch, _ = strconv.parse_int(value)
+			i += 1
+		case "--hours":
+			h, _ := strconv.parse_f64(value)
+			cfg.max_seconds = 3600 * h
+			i += 1
+		case "--fresh":
+			fresh = true
+		case "--cpu":
+			cpu_only = true
+		case:
+			fmt.eprintfln("skald voc-train: unknown option %q", args[i])
+			return 2
+		}
+	}
+	if cfg.steps <= 0 || cfg.batch <= 0 {
+		fmt.eprintln("skald voc-train: --steps and --batch must be positive")
+		return 2
+	}
+	files, fok := vocoder.audio_files(train_dir)
+	if !fok {
+		fmt.eprintfln("skald voc-train: no training audio in %s (LibriTTS-R layout, see README)", train_dir)
+		return 1
+	}
+	defer vocoder.audio_files_destroy(&files)
+	val_files, vok := vocoder.audio_files(val_dir)
+	if !vok {
+		fmt.eprintfln("skald voc-train: no validation audio in %s", val_dir)
+		return 1
+	}
+	defer vocoder.audio_files_destroy(&val_files)
+	if !train.make_run_dir(dir) {
+		fmt.eprintfln("skald voc-train: cannot create %s", dir)
+		return 1
+	}
+	on_gpu := open_gpu(cpu_only)
+	defer if on_gpu {
+		gpu.shutdown()
+	}
+	ckpt_g := train.run_file(dir, "checkpoint_gen.bin", context.temp_allocator)
+	ckpt_d := train.run_file(dir, "checkpoint_disc.bin", context.temp_allocator)
+	v: vocoder.Vocoder
+	start := 0
+	if !fresh && (os.exists(ckpt_g) || os.exists(ckpt_d)) {
+		ok: bool
+		v, start, ok = vocoder.vocoder_checkpoint_load(ckpt_g, ckpt_d, lr = cfg.learning_rate)
+		if !ok {
+			fmt.eprintfln("skald voc-train: cannot read the checkpoint %s and %s, or their steps differ (use --fresh to start over)", ckpt_g, ckpt_d)
+			return 1
+		}
+		fmt.printfln("resuming %s at step %d", dir, start)
+	} else {
+		rand.reset(cfg.seed)
+		v = vocoder.vocoder_new(lr = cfg.learning_rate)
+	}
+	defer vocoder.vocoder_free(&v)
+	if on_gpu {
+		vocoder.vocoder_to_device(&v)
+	}
+	gp := vocoder.generator_parameters(&v.gen, context.temp_allocator)
+	dp := vocoder.discriminator_parameters(&v.disc, context.temp_allocator)
+	fmt.printfln(
+		"vocoder: generator %d, discriminators %d parameters; steps %d to %d, batch %d; %d training files in %s, %d held-out files in %s; run folder %s",
+		vocoder.parameter_count(gp[:]),
+		vocoder.parameter_count(dp[:]),
+		start,
+		cfg.steps,
+		cfg.batch,
+		len(files.paths),
+		train_dir,
+		len(val_files.paths),
+		val_dir,
+		dir,
+	)
+	if cfg.max_seconds > 0 {
+		fmt.printfln("session limit: %.2f h", cfg.max_seconds / 3600)
+	}
+	log, log_ok := train.run_log_open(dir, vocoder.VOCODER_LOG_COLUMNS)
+	if !log_ok {
+		fmt.eprintfln("skald voc-train: cannot write the log in %s", dir)
+		return 1
+	}
+	defer train.run_log_close(&log)
+	r, rok := vocoder.vocoder_train(&v, files.paths, val_files.paths, cfg, &log, dir, start)
+	if !rok {
+		fmt.eprintln("skald voc-train: training failed (reading audio or writing a checkpoint)")
+		return 1
+	}
+	if r.stopped {
+		fmt.printfln("session limit reached at step %d; run the same command again to continue", r.step)
+	} else {
+		fmt.printfln("done at step %d", r.step)
+	}
+	return 0
+}
+
+cmd_vocode :: proc(args: []string) -> int {
+	model := train.run_file(data.data_root(context.temp_allocator), "runs/vocoder/vocoder.bin", context.temp_allocator)
+	out := "vocode.wav"
+	input := ""
+	cpu_only := false
+	for i := 0; i < len(args); i += 1 {
+		value := i + 1 < len(args) ? args[i + 1] : ""
+		switch args[i] {
+		case "--model":
+			model = value
+			i += 1
+		case "-o":
+			out = value
+			i += 1
+		case "--threads":
+			util.parallel_max_threads, _ = strconv.parse_int(value)
+			i += 1
+		case "--cpu":
+			cpu_only = true
+		case:
+			if input != "" {
+				fmt.eprintfln("skald vocode: one input file only (%q)", args[i])
+				return 2
+			}
+			input = args[i]
+		}
+	}
+	if input == "" {
+		fmt.eprintln("skald vocode: no input file given")
+		return 2
+	}
+	g, step, ok := vocoder.generator_load(model)
+	if !ok {
+		fmt.eprintfln("skald vocode: cannot load %s", model)
+		return 1
+	}
+	defer vocoder.generator_free(&g)
+	x, xok := vocoder.load_mono(input, g.cfg.sample_rate)
+	if !xok {
+		fmt.eprintfln("skald vocode: cannot read %s", input)
+		return 1
+	}
+	defer delete(x)
+	on_gpu := open_gpu(cpu_only)
+	defer if on_gpu {
+		gpu.shutdown()
+	}
+	if on_gpu {
+		vp := vocoder.generator_parameters(&g, context.temp_allocator)
+		gpu.to_device(vp[:])
+		vc := vocoder.generator_constants(&g)
+		gpu.to_device(vc[:])
+	}
+	mel := vocoder.log_mel_of(x, g.cfg)
+	defer dsp.mel_spectrogram_destroy(&mel)
+	start := time.tick_now()
+	y := vocoder.vocode(&g, mel)
+	secs := time.duration_seconds(time.tick_since(start))
+	defer delete(y)
+	a := audio.audio_make(len(y), 1, g.cfg.sample_rate)
+	defer audio.audio_destroy(&a)
+	copy(a.samples, y)
+	if audio.wav_write(out, a, .PCM16) != .None {
+		fmt.eprintfln("skald vocode: cannot write %s", out)
+		return 1
+	}
+	dur := f64(len(y)) / f64(g.cfg.sample_rate)
+	where_ := on_gpu ? "GPU" : fmt.tprintf("CPU, %d threads", util.parallel_thread_count())
+	fmt.printfln("%s: %.2f s of audio from %s through %s (step %d) in %.3f s (%s), real-time factor %.3f", out, dur, input, model, step, secs, where_, secs / max(dur, 1e-9))
 	return 0
 }

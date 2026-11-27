@@ -2,7 +2,7 @@
 
 Voice cloning in Odin: text-to-speech models trained from scratch with [wotan](https://github.com/benes83-fra/wotan), cloned to a new voice from minutes of consented recordings. [SPEC.md](SPEC.md) describes the plan and its work packages.
 
-So far skald has its audio layer (WAV reading and writing, FLAC and MP3 decoding, resampling, loudness normalisation, silence trimming; [docs/audio_guide.md](docs/audio_guide.md)), its signal processing (FFT, STFT, log-mel features, F0 by pYIN, Griffin-Lim, DTW and mel-cepstral distortion; [docs/dsp_guide.md](docs/dsp_guide.md)), its English text front end (normalisation, CMUdict, a transformer G2P model trained with wotan; [docs/text_guide.md](docs/text_guide.md)), its data pipeline (dataset preparation into a feature store, splits and length-bucketed batches; [docs/data_guide.md](docs/data_guide.md)), and its acoustic model (FastSpeech 2 with a learned aligner, synthesis through Griffin-Lim; [docs/acoustic_guide.md](docs/acoustic_guide.md)). The command-line tool can train and evaluate the G2P model, convert text to phonemes, prepare datasets, train the acoustic model and synthesise speech.
+So far skald has its audio layer (WAV reading and writing, FLAC and MP3 decoding, resampling, loudness normalisation, silence trimming; [docs/audio_guide.md](docs/audio_guide.md)), its signal processing (FFT, STFT, log-mel features, F0 by pYIN, Griffin-Lim, DTW and mel-cepstral distortion; [docs/dsp_guide.md](docs/dsp_guide.md)), its English text front end (normalisation, CMUdict, a transformer G2P model trained with wotan; [docs/text_guide.md](docs/text_guide.md)), its data pipeline (dataset preparation into a feature store, splits and length-bucketed batches; [docs/data_guide.md](docs/data_guide.md)), its acoustic model (FastSpeech 2 with a learned aligner; [docs/acoustic_guide.md](docs/acoustic_guide.md)), and its neural vocoder (Vocos, trained as a GAN; [docs/vocoder_guide.md](docs/vocoder_guide.md)). The command-line tool can train and evaluate the G2P model, convert text to phonemes, prepare datasets, train the acoustic model and the vocoder, and synthesise speech.
 
 ## Requirements
 
@@ -50,6 +50,9 @@ skald dataset-info <folder>               # summary of a prepared dataset
 skald tts-train --hours 8                 # train the acoustic model for one session; run again to continue
 skald tts-fit-pitch                       # fit a new pitch predictor to a trained model, stopping early
 skald say "Some text." -o out.wav         # synthesise speech (Griffin-Lim)
+skald voc-train --hours 2                 # train the vocoder for one session; run again to continue
+skald vocode in.wav -o out.wav            # copy synthesis: audio -> log-mel -> vocoder
+skald say "Some text." --vocoder <data root>/runs/vocoder/vocoder.bin -o out.wav
 ```
 
 `skald --help` lists the options. Training uses the GPU when one is available.
@@ -66,7 +69,7 @@ Datasets live under one data root: the folder named by the environment variable 
 | VCTK 0.92 (about 11 GB packed; 110 speakers, 48 kHz FLAC) | CC BY 4.0 | [datashare.ed.ac.uk/handle/10283/3443](https://datashare.ed.ac.uk/handle/10283/3443) `VCTK-Corpus-0.92.zip` | unzipped into `<root>/VCTK-Corpus-0.92/` (holding `txt/` and `wav48_silence_trimmed/`) |
 | CMU Pronouncing Dictionary (3.6 MB) | BSD-style | `cmudict.dict` and `LICENSE` from [cmusphinx/cmudict](https://github.com/cmusphinx/cmudict) (tested with commit 74790861) | `<root>/cmudict/cmudict.dict` |
 
-Only LJSpeech, LibriTTS-R dev-clean and CMUdict are needed so far; the larger sets come with the work packages that train on them. `skald prepare` writes prepared datasets to `<root>/prepared/` (LJSpeech takes about 3 GB there), training runs write to `<root>/runs/` (for example `<root>/runs/g2p`).
+So far LJSpeech, LibriTTS-R dev-clean and train-clean-100 (the vocoder's training set) and CMUdict are needed; the larger sets come with the work packages that train on them. `skald prepare` writes prepared datasets to `<root>/prepared/` (LJSpeech takes about 3 GB there), training runs write to `<root>/runs/` (for example `<root>/runs/g2p`).
 
 `data_tests` also reads files derived from the datasets under `<root>/derived/`; `python tools/ref/audio_data_ref.py <root>` and `python tools/ref/dsp_data_ref.py <root>` write them (see the scripts). The preparation tests also need the trained G2P model (`<root>/runs/g2p/g2p.bin`, from `skald g2p-train`) and the full LJSpeech preparation (`skald prepare ljspeech`).
 
@@ -80,7 +83,7 @@ Only LJSpeech, LibriTTS-R dev-clean and CMUdict are needed so far; the larger se
 | `gpu_tests/` | GPU tests, a separate program because only it links wgpu-native |
 | `data_tests/` | tests on real datasets, a separate program because CI has no datasets |
 | `throughput/` | the S5 timing program: training steps of the planned models at three sizes (`odin run throughput -o:speed -- fs2 base gpu`); results in [docs/decisions/s5_throughput.md](docs/decisions/s5_throughput.md) |
-| `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md), [text](docs/text_guide.md), [data](docs/data_guide.md), [acoustic](docs/acoustic_guide.md)) |
+| `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md), [text](docs/text_guide.md), [data](docs/data_guide.md), [acoustic](docs/acoustic_guide.md), [vocoder](docs/vocoder_guide.md)) |
 | `tools/ref/` | Python scripts that compute reference values for the tests (development only; plain `python` with torch 2.1.0) |
 | `wotan/` | the wotan submodule |
 
@@ -119,9 +122,12 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `tests` | `acoustic_pitch_fit_test` | the pitch-fit loss equals the full forward pass's pitch term, and only the pitch predictor gets gradients |
 | `tests` | `acoustic_encoder_symbols_test` | a new base model's encoder output depends on the symbols, not only on the positions |
 | `tests` | `run_log_columns_test` | a run log with other columns is rewritten under the new header, values kept by column name |
+| `tests` | `vocoder_parity_test` | the vocoder (generator, period and resolution discriminators, mel, hinge and feature-matching losses, the AdamW step of both networks) equals a PyTorch copy with the same weights that uses `torch.istft`, `torch.stft` and librosa's filterbank: the generated audio (2e-13), every loss term (3e-15), every gradient (1e-13) and 10 GAN steps |
+| `tests` | `vocoder_resume_test` | vocoder training on generated recordings resumed from a checkpoint ends with bit-identical generator and discriminators |
 | `gpu_tests` | `gpu_mlp_training_test` | the same steps on the GPU agree with torch to 1e-5 (the GPU computes in f32), with no CPU fallback |
 | `gpu_tests` | `gpu_g2p_parity_test` | the G2P parity run on the GPU agrees with torch to f32 precision (loss, gradient norms, the first 30 training losses), with no CPU fallback |
 | `gpu_tests` | `gpu_acoustic_parity_test` | the acoustic parity run on the GPU: the same durations, losses and gradient norms to f32 precision, the first 20 training losses, no CPU fallback |
+| `gpu_tests` | `gpu_vocoder_parity_test` | the vocoder parity run on the GPU: audio, losses and gradient norms to f32 precision, 10 GAN steps, no CPU fallback; a second run is bitwise identical |
 | `data_tests` | `libritts_audio_test` | on three LibriTTS-R dev-clean utterances: WAV samples equal soundfile's; resampling to 16 and 44.1 kHz equals scipy; loudness equals pyloudnorm; trim and split equal librosa |
 | `data_tests` | `flac_mp3_decode_test` | the same utterances, written as FLAC and MP3 by soundfile: the FLAC decodes to exactly the original WAV samples; the MP3 has soundfile's length, samples within 1e-4 and energy within 1e-5 of soundfile's decode |
 | `data_tests` | `dsp_speech_test` | on the same utterances: pYIN agrees with `librosa.pyin` on at least 98 % of voicing decisions and within 1 % on F0; log-mel equals librosa's (1e-10 relative); 32 Griffin-Lim iterations reach librosa's spectral convergence, and the MCD-DTW to the original equals the reference |
@@ -129,4 +135,4 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `data_tests` | `ljspeech_prepare_test` | LJSpeech lists 13,100 utterances; preparing the first 48 stores exactly the S2 features of each WAV file, stopped after one shard and resumed gives identical files, batches have exact masks; the full preparation in `<root>/prepared/ljspeech` (`skald prepare ljspeech`) accounts for all 13,100 utterances and a sample of them equals the S2 features |
 | `data_tests` | `libritts_prepare_test` | LibriTTS-R dev-clean lists its utterances and 40 speakers; every 100th utterance is prepared with exactly the S2 features; the speaker split keeps speakers apart |
 
-Reference values come from [tools/ref/mlp_step.py](tools/ref/mlp_step.py), [tools/ref/audio_ref.py](tools/ref/audio_ref.py) (which also writes the WAV fixtures in `tests/data/audio/`), [tools/ref/dsp_ref.py](tools/ref/dsp_ref.py), [tools/ref/g2p_ref.py](tools/ref/g2p_ref.py), [tools/ref/acoustic_ref.py](tools/ref/acoustic_ref.py), [tools/ref/mel_inverse_ref.py](tools/ref/mel_inverse_ref.py), and, for `data_tests`, [tools/ref/audio_data_ref.py](tools/ref/audio_data_ref.py) and [tools/ref/dsp_data_ref.py](tools/ref/dsp_data_ref.py).
+Reference values come from [tools/ref/mlp_step.py](tools/ref/mlp_step.py), [tools/ref/audio_ref.py](tools/ref/audio_ref.py) (which also writes the WAV fixtures in `tests/data/audio/`), [tools/ref/dsp_ref.py](tools/ref/dsp_ref.py), [tools/ref/g2p_ref.py](tools/ref/g2p_ref.py), [tools/ref/acoustic_ref.py](tools/ref/acoustic_ref.py), [tools/ref/vocoder_ref.py](tools/ref/vocoder_ref.py), [tools/ref/mel_inverse_ref.py](tools/ref/mel_inverse_ref.py), and, for `data_tests`, [tools/ref/audio_data_ref.py](tools/ref/audio_data_ref.py) and [tools/ref/dsp_data_ref.py](tools/ref/dsp_data_ref.py).

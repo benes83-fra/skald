@@ -12,6 +12,7 @@ import t "../wotan/wotan/tensor"
 import acoustic "../skald/acoustic"
 import common "../tests/common"
 import text "../skald/text"
+import vocoder "../skald/vocoder"
 import "core:fmt"
 import "core:math"
 import "core:mem"
@@ -63,6 +64,8 @@ main :: proc() {
 	gpu_acoustic_parity_test()
 	free_all(context.temp_allocator)
 	gpu_determinism_test()
+	free_all(context.temp_allocator)
+	gpu_vocoder_parity_test()
 	free_all(context.temp_allocator)
 
 	if failures > 0 {
@@ -199,4 +202,63 @@ gpu_determinism_test :: proc() {
 	check(da == 0, "acoustic: %d of %d values differ between two identical runs", da, na)
 	check(dg == 0, "G2P: %d of %d values differ between two identical runs", dg, ng)
 	fmt.printfln("    acoustic: %d of %d values differ; G2P: %d of %d values differ", da, na, dg, ng)
+}
+
+// The vocoder's parity run (tests/vocoder_test.odin) on the GPU: the
+// generated audio, the loss terms and gradient norms of the first step and
+// the losses of 10 GAN steps to f32 precision, and no op on the CPU fallback.
+gpu_vocoder_parity_test :: proc() {
+	fmt.println("gpu_vocoder_parity_test: vocoder GAN step on the GPU against PyTorch")
+	gpu.reset_stats()
+	v := common.vocoder_parity_model()
+	defer vocoder.vocoder_free(&v)
+	vocoder.vocoder_to_device(&v)
+	r := common.vocoder_parity_run(&v)
+	defer delete(r.grads.disc)
+	defer delete(r.grads.gen)
+	st := gpu.stats()
+	fallbacks := 0
+	for op in t.Op {fallbacks += st.forward_fallbacks[op] + st.backward_fallbacks[op]}
+	rel :: proc(a, b: f64) -> f64 {return abs(a - b) / max(abs(b), 1e-300)}
+	da := 0.0
+	for x, i in r.audio[:2] {da = max(da, rel(x, common.REF_VOCODER_AUDIO[i]))}
+	s := r.first
+	got := [9]f64{s.disc, s.disc_mpd, s.disc_mrd, s.gen, s.mel, s.gen_mpd, s.gen_mrd, s.fm_mpd, s.fm_mrd}
+	ref := [9]f64{common.REF_VOCODER_DISC[0], common.REF_VOCODER_DISC[1], common.REF_VOCODER_DISC[2], common.REF_VOCODER_GEN[0], common.REF_VOCODER_GEN[1], common.REF_VOCODER_GEN[2], common.REF_VOCODER_GEN[3], common.REF_VOCODER_GEN[4], common.REF_VOCODER_GEN[5]}
+	dl := 0.0
+	for x, i in got {dl = max(dl, rel(x, ref[i]))}
+	dg := 0.0
+	norms :: proc(got, ref: []f64, dg: ^f64) {
+		for k := 0; k + 1 < min(len(got), len(ref)); k += 2 {
+			if ref[k + 1] > 1e-12 {dg^ = max(dg^, abs(math.sqrt(got[k + 1]) - math.sqrt(ref[k + 1])) / math.sqrt(ref[k + 1]))}
+		}
+	}
+	norms(r.grads.disc[:], common.REF_VOCODER_DISC_GRADS[:], &dg)
+	norms(r.grads.gen[:], common.REF_VOCODER_GEN_GRADS[:], &dg)
+	dt := 0.0
+	for x, i in r.train {dt = max(dt, rel(x, common.REF_VOCODER_TRAIN[i]))}
+	check(da <= 1e-4, "generated audio differs from torch by %.2e (relative)", da)
+	check(dl <= 1e-5, "losses differ from torch by %.2e (relative)", dl)
+	check(dg <= 1e-3, "gradient norms differ from torch by %.2e (relative)", dg)
+	check(dt <= 1e-4, "training losses differ from torch by %.2e (relative)", dt)
+	check(fallbacks == 0, "%d ops ran on the CPU fallback", fallbacks)
+	fmt.printfln("    audio %.1e, losses %.1e, gradient norms %.1e, 10 training losses %.1e (relative to torch); %d launches, %d fallbacks", da, dl, dg, dt, st.dispatches, fallbacks)
+	if fallbacks > 0 {
+		for op in t.Op {
+			if n := st.forward_fallbacks[op] + st.backward_fallbacks[op]; n > 0 {fmt.printfln("    fallback %v: %d", op, n)}
+		}
+	}
+	// a second identical run gives bitwise the same numbers (resuming on the GPU)
+	v2 := common.vocoder_parity_model()
+	defer vocoder.vocoder_free(&v2)
+	vocoder.vocoder_to_device(&v2)
+	r2 := common.vocoder_parity_run(&v2)
+	defer delete(r2.grads.disc)
+	defer delete(r2.grads.gen)
+	differ := 0
+	for x, i in r.train {differ += x != r2.train[i] ? 1 : 0}
+	for x, i in r.grads.disc {differ += x != r2.grads.disc[i] ? 1 : 0}
+	for x, i in r.grads.gen {differ += x != r2.grads.gen[i] ? 1 : 0}
+	check(differ == 0, "a second GPU run differs in %d values", differ)
+	fmt.printfln("    second run: %d of %d values differ", differ, len(r.train) + len(r.grads.disc) + len(r.grads.gen))
 }

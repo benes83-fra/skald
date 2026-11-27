@@ -1,6 +1,6 @@
 # Skald: voice cloning in Odin on wotan
 
-Status (2026-11-27): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. Working name "skald" (Norse court poet), changeable.
+Status (2026-11-27): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is built and checked against PyTorch; its training on LibriTTS-R train-clean-100 is next. Working name "skald" (Norse court poet), changeable.
 
 ## 1. Goal
 

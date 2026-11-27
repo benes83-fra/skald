@@ -98,6 +98,10 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	run_log_columns_test()
 	free_all(context.temp_allocator)
+	vocoder_parity_test()
+	free_all(context.temp_allocator)
+	vocoder_resume_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)
