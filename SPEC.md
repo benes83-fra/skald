@@ -1,6 +1,6 @@
 # Skald: voice cloning in Odin on wotan
 
-Status (2026-11-24): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. Working name "skald" (Norse court poet), changeable.
+Status (2026-11-27): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. Working name "skald" (Norse court poet), changeable.
 
 ## 1. Goal
 
@@ -264,6 +264,34 @@ Found along the way: large GPU LSTM steps ran past Windows' 2-second GPU timeout
 Aligner (phoneme/mel attention with diagonal prior, forward-sum loss via W6, MAS hard durations), FastSpeech 2–style acoustic model (phoneme encoder, duration/pitch/energy predictors, length regulator via W5, mel decoder), masked losses, training on LJSpeech, synthesis via Griffin-Lim.
 Validation: each module checked against a PyTorch reference implementation of the same layer definitions with weights copied across (forward and gradients); MAS vs a reference implementation on random inputs (exact).
 Accept: intelligible speech from arbitrary text (listening check plus held-out mel L1 and MCD-DTW reported); alignments diagonal on validation plots; the training run is restartable from a checkpoint with identical loss curve.
+
+**Done** (2026-11-27); milestone M1. The guide is `docs/acoustic_guide.md`.
+
+`skald/acoustic` is a FastSpeech 2 at the S5 base size (35.1 M parameters) with the RAD-TTS aligner. The commands are `tts-train` (sessions with `--hours`, resumed from checkpoints), `tts-fit-pitch` and `say` (Griffin-Lim).
+
+Validation:
+- The whole model at a tiny size matches a hand-written PyTorch copy on the CPU: every loss term within 5e-16, every gradient within 8e-14, 40 Adam steps within 5e-16. On the GPU it matches to float32 precision.
+- Monotonic alignment search matches a brute-force search exactly; the alignment prior matches `scipy.stats.betabinom`.
+- Restarts: on LJSpeech, 400 GPU steps resumed at step 200 give the same log rows and a byte-identical checkpoint. This needed deterministic embedding gradients on the GPU (wotan 8594967).
+
+LJSpeech run: 54,771 steps (about 32 epochs, four 2-hour sessions). Scores on the first 64 validation utterances:
+
+| Step | mel L1 | postnet L1 | MCD-DTW (4 utterances from text) |
+|---|---|---|---|
+| 40,000 | 0.568 | 0.572 | 40.9 |
+| 50,000 | 0.564 | 0.571 | 40.3 |
+
+- The MCD uses S2's filterbank mel cepstrum and is not comparable with published values.
+- The alignment plots are sharp and diagonal.
+- Listening (project owner): speech from arbitrary text is clearly intelligible from step 25,000 on, with a few unnatural inflections, and metallic from Griffin-Lim. Further training gains little: mel L1 improved by 0.004 over the last 10,000 steps.
+- No ASR word error rate: the wav2vec2 download stalled.
+
+The result model is the step-50,000 model with its pitch predictor refitted by `tts-fit-pitch` (`<data root>/runs/acoustic/pitch_fit/acoustic.bin`). The pitch predictor overfits during training (its validation error was lowest at step 10,000). A new predictor fitted on the frozen model with early stopping lowers the pitch error over the whole validation split from 0.660 to 0.603.
+
+Differences from the plan, and findings:
+- The first run (55k steps) gave unintelligible speech from text. wotan's default embedding initialisation is 20 times weaker than the positional encoding, so the encoder ignored the symbols. Symbol embeddings now start as N(0, 1), as in PyTorch, and `acoustic_encoder_symbols_test` guards against the collapse.
+- Pitch targets leave out voiced frames more than 4 standard deviations above the mean F0, because pYIN outliers made the pitch predictor collapse to a constant.
+- Added for the pitch predictor: `--reset-pitch` and `tts-fit-pitch`.
 
 **S7. Neural vocoder (L) → milestone M2**
 Vocos generator (ConvNeXt backbone over mels, magnitude and phase heads, iSTFT via W3), MPD and MRD discriminators (W4), losses (multi-resolution mel L1 via W2-based STFT, feature matching, least-squares GAN). Train on LibriTTS-R (multi-speaker so it generalises to unseen voices), random 1-s segments.

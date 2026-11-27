@@ -105,7 +105,12 @@ skald say --model <data root>/runs/acoustic/pitch_fit/acoustic.bin "Some text." 
 - It stops after 6 validations without improvement, after 30,000 steps, or after `--hours`.
 - `pitch_fit/log.csv` has the training and validation error of each validation.
 - `--eval` only prints a model's pitch error over the whole validation split (`acoustic_pitch_error`), the measure the fit stops on. The training log's `val_pitch` uses the first 64 utterances only and comes out higher on LJSpeech.
-- On the LJSpeech model of step 40,000 the fit stopped after 3,500 steps (7 minutes). Its best error was 0.595 at step 500, against 0.626 for the predictor trained with the model, both over the whole validation split.
+- Results on LJSpeech, over the whole validation split. Both fits stopped after 3,500 steps (7 minutes) and had their best error at step 500.
+
+  | Model | Pitch predictor trained with the model | Fitted |
+  |---|---|---|
+  | step 40,000 | 0.626 | 0.595 |
+  | step 50,000 | 0.660 | 0.603 |
 - A fit always starts over and replaces both files. The training run's `checkpoint.bin` and `acoustic.bin` are not touched: training continues with its own pitch predictor, and the fit is repeated on a later model.
 
 `acoustic_fit_pitch` is the library form of the command.
