@@ -60,6 +60,7 @@ commands:
       --out DIR        output folder (default <data root>/runs/acoustic/pitch_fit):
                        acoustic.bin (the best fit) and log.csv; a fit starts over
       --hours H        stop after H hours
+      --eval           only print the model's pitch error on the validation split
       --cpu            train on the CPU even if a GPU is available
   say [options] TEXT...              synthesise TEXT to a WAV file (Griffin-Lim)
       --model FILE     acoustic model (default <data root>/runs/acoustic/acoustic.bin)
@@ -619,7 +620,7 @@ cmd_tts_fit_pitch :: proc(args: []string) -> int {
 	dir := train.run_file(root, "runs/acoustic/pitch_fit", context.temp_allocator)
 	tcfg := acoustic.ACOUSTIC_TRAIN_DEFAULT
 	fcfg := acoustic.PITCH_FIT_DEFAULT
-	cpu_only := false
+	cpu_only, eval_only := false, false
 	for i := 0; i < len(args); i += 1 {
 		value := i + 1 < len(args) ? args[i + 1] : ""
 		switch args[i] {
@@ -636,6 +637,8 @@ cmd_tts_fit_pitch :: proc(args: []string) -> int {
 			h, _ := strconv.parse_f64(value)
 			fcfg.max_seconds = 3600 * h
 			i += 1
+		case "--eval":
+			eval_only = true
 		case "--cpu":
 			cpu_only = true
 		case:
@@ -655,6 +658,23 @@ cmd_tts_fit_pitch :: proc(args: []string) -> int {
 		return 1
 	}
 	defer acoustic.acoustic_model_free(&m)
+	if eval_only {
+		on_gpu := open_gpu(cpu_only)
+		defer if on_gpu {
+			gpu.shutdown()
+		}
+		if on_gpu {
+			ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
+			gpu.to_device(ps[:])
+		}
+		err, eok := acoustic.acoustic_pitch_error(&m, &ds, tcfg)
+		if !eok {
+			fmt.eprintln("skald tts-fit-pitch: no validation utterances")
+			return 1
+		}
+		fmt.printfln("%s (step %d): pitch error %.4f on the validation split", model, step, err)
+		return 0
+	}
 	if !train.make_run_dir(dir) {
 		fmt.eprintfln("skald tts-fit-pitch: cannot create %s", dir)
 		return 1

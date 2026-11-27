@@ -472,6 +472,23 @@ acoustic_fit_pitch :: proc(
 }
 
 // The pitch predictor's error (normalised pitch MSE, without dropout) over
+// the whole validation split of `ds` (split and batches as tcfg), the measure
+// acoustic_fit_pitch stops on.
+acoustic_pitch_error :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, tcfg: Train_Config) -> (err: f64, ok: bool) {
+	_, val_idx := acoustic_split(ds, tcfg, context.temp_allocator)
+	if len(val_idx) == 0 {
+		return 0, false
+	}
+	slice.sort(val_idx[:])
+	bcfg := data.BATCH_DEFAULT
+	bcfg.max_frames = tcfg.max_frames
+	bcfg.max_size = tcfg.max_size
+	scope: t.Graph_Scope
+	defer t.graph_scope_destroy(&scope)
+	return validate_pitch(m, ds, val_idx[:], bcfg, &scope), true
+}
+
+// The pitch predictor's error (normalised pitch MSE, without dropout) over
 // `idx`, the mean over utterances.
 @(private = "file")
 validate_pitch :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, idx: []int, bcfg: data.Batch_Config, scope: ^t.Graph_Scope) -> f64 {
