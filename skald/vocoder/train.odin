@@ -597,15 +597,13 @@ Audio_Files :: struct {
 audio_files :: proc(dir: string) -> (f: Audio_Files, ok: bool) {
 	list := make([dynamic]string)
 	walk :: proc(dir: string, list: ^[dynamic]string) {
-		entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
-		if err != nil {return}
-		for e in entries {
-			if e.type == .Directory {
-				walk(e.fullpath, list)
+		for e in dir_entries(dir, context.temp_allocator) {
+			if e.is_dir {
+				walk(e.path, list)
 				continue
 			}
-			ext := strings.to_lower(filepath.ext(e.name), context.temp_allocator)
-			if ext == ".wav" || ext == ".flac" || ext == ".mp3" {append(list, strings.clone(e.fullpath))}
+			ext := strings.to_lower(filepath.ext(e.path), context.temp_allocator)
+			if ext == ".wav" || ext == ".flac" || ext == ".mp3" {append(list, strings.clone(e.path))}
 		}
 	}
 	walk(dir, &list)
