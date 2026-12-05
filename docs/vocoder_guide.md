@@ -95,7 +95,8 @@ Running the same command again continues from the checkpoint; `--fresh` starts o
   - `val_mcd`, MCD-DTW in dB (25 coefficients of S2's filterbank mel cepstrum, as S6);
   - `val_lsd`, the log-spectral distance in dB: per frame, the RMS over the 513 bins of the difference of 10 log₁₀ |STFT|², averaged over frames.
 - **Griffin-Lim baseline:** the first validation in a run folder also runs Griffin-Lim (S6's synthesis) on the same mels. It writes `baseline.txt` and, for the first 2 utterances, `reference_<i>.wav` and `griffinlim_<i>.wav`. Each validation writes `sample_<step>_<i>.wav` and `vocoder.bin`.
-- On these utterances Griffin-Lim scores `val_mel` 0.115, MCD 6.78 dB and LSD 5.81 dB. Its mel scores are good by construction: it reconstructs exactly the mel magnitudes they compare, and what it gets wrong (the phase, the metallic sound) changes them little. LSD compares the full-resolution spectrum, where Griffin-Lim lacks the harmonic detail the 100 mel bands drop.
+- On these utterances Griffin-Lim scores `val_mel` 0.115, MCD 6.78 dB and LSD 5.81 dB. Its mel scores are good by construction: it reconstructs exactly the mel magnitudes they compare, and what it gets wrong (the phase, the metallic sound) changes them little. LSD compares the full-resolution spectrum instead, but Griffin-Lim's iterations also fit that spectrum closely.
+- The trained vocoder (300,000 steps at batch 4) scores `val_mel` 0.228, MCD 8.75 dB and LSD 7.38 dB, worse than Griffin-Lim on all three, yet it sounds clearly better: in a blind listening check it was hard to tell from the recording, while Griffin-Lim sounded metallic and buzzy. These scores track the vocoder's progress during training but do not rank it against Griffin-Lim; listening does.
 
 `vocoder_train` is the library form of the command; `vocoder_step` is one step.
 

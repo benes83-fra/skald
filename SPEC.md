@@ -1,6 +1,6 @@
 # Skald: voice cloning in Odin on wotan
 
-Status (2026-11-27): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is built and checked against PyTorch; its training on LibriTTS-R train-clean-100 is next. Working name "skald" (Norse court poet), changeable.
+Status (2026-12-05): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. Working name "skald" (Norse court poet), changeable.
 
 ## 1. Goal
 
@@ -298,6 +298,32 @@ Vocos generator (ConvNeXt backbone over mels, magnitude and phase heads, iSTFT v
 Validation: component-level torch parity as in S6; training stability checks (no discriminator collapse over the first 50k steps).
 Accept: on held-out speakers, copy synthesis (real mel → vocoder) beats Griffin-Lim clearly on MCD and on a blind listening check; inference RTF on CPU measured and below 0.5 on a recent laptop core.
 Decision point: if quality stalls, switch to HiFi-GAN V2 (needs W3 transposed conv).
+
+**Done** (2026-12-05); milestone M2. The guide is `docs/vocoder_guide.md`.
+
+`skald/vocoder` is the Vocos generator at the published size (13.5 M parameters) on skald's 100-band log-mel, trained against MPD and a multi-band complex MRD (42.5 M) with hinge GAN, feature-matching and mel L1 losses. The commands are `voc-train` (sessions with `--hours`, resumed from checkpoints), `vocode` (copy synthesis) and `say --vocoder`.
+
+Validation:
+- The whole training step at a tiny size matches a hand-written PyTorch copy on the CPU: audio within 2e-13, every gradient within 1e-13, 10 GAN steps within 6e-16. On the GPU it matches to float32 precision, and a second run is bitwise identical.
+- Restarts: a run resumed from a checkpoint gives identical generator and discriminators.
+- Stability: the discriminator loss stayed between 0.78 and 1.23 after the first 1,000 steps (about 1.0 at the end) and never collapsed.
+
+LibriTTS-R train-clean-100 run: 300,000 steps at batch 4 in fifty 2-hour sessions (2026-11-27 to 2026-12-05). Copy synthesis on 32 dev-clean utterances from speakers not seen in training:
+
+| | mel L1 | MCD-DTW (dB) | LSD (dB) |
+|---|---|---|---|
+| Griffin-Lim | 0.115 | 6.78 | 5.81 |
+| Vocoder, 50,000 steps | 0.315 | 12.42 | 7.85 |
+| Vocoder, 300,000 steps | 0.228 | 8.75 | 7.38 |
+
+- Blind listening check (project owner, 2 utterances, three versions each in shuffled order): the recording and the vocoder were close and in one case impossible to tell apart; Griffin-Lim sounded metallic and buzzy, and the vocoder was preferred over it in both utterances.
+- CPU speed: real-time factor 0.12 on one Ryzen 7 6800H core (0.04 on 16 threads); the GPU reaches 0.004.
+- The result model is `<data root>/runs/vocoder/vocoder.bin` (step 300,000). It also has the best LSD; the 290,000-step validation was within 0.0001 dB.
+
+Differences from the plan, and findings:
+- Batch 4 instead of S5's batch 8: the faithful MRD needs more memory than the S5 sketch, and batch 8 does not fit in 6 GB.
+- Acceptance was moved (agreed with the project owner) from MCD to LSD plus the listening check. Neither score shows the vocoder ahead: Griffin-Lim reconstructs the very magnitudes these distances compare, so it scores well while sounding worse. The listening check decided acceptance, and the scores serve to track training.
+- Listing the 33,000 training files took 8 minutes per session start with Odin's `core:os` directory reader on Windows, which opens every entry. `skald/vocoder/dir_windows.odin` lists names only and takes 1 second.
 
 **S8. Speaker encoder (M)**
 3-layer LSTM d-vector model on 40-bin log-mel, GE2E loss, trained on LibriTTS-R plus Common Voice English (CC0) for speaker variety.
