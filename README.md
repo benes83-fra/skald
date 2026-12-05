@@ -6,7 +6,7 @@ So far skald has its audio layer (WAV reading and writing, FLAC and MP3 decoding
 
 ## Requirements
 
-- The Odin compiler, release `dev-2026-11` (the version CI uses).
+- The Odin compiler, release `dev-2026-12` (the version CI uses).
 - wotan, included as a git submodule at a fixed commit.
 - For the GPU tests: the wgpu-native library, version v29.0.1.1, which Odin's `vendor:wgpu` bindings are written for. Odin's Windows release includes it. On macOS and Linux, download `wgpu-macos-aarch64-release.zip` or `wgpu-linux-x86_64-release.zip` from the [wgpu-native release](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1) and unzip it into `<odin root>/vendor/wgpu/lib/<zip name without .zip>/` (`odin root` prints the Odin root).
 - On macOS and Linux, build the miniaudio library once: `make -C "$(odin root)/vendor/miniaudio/src"`. FLAC/MP3 decoding (`skald/audio_decode`) and the real-data tests need it.

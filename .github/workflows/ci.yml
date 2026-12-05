@@ -30,7 +30,7 @@ jobs:
       - uses: laytan/setup-odin@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          release: dev-2026-11
+          release: dev-2026-12
 
       # wgpu-native: the version Odin's vendor:wgpu bindings are written for,
       # unzipped where the bindings look for it
