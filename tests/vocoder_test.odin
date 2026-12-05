@@ -1,5 +1,6 @@
 package main
 
+import data "../skald/data"
 import train "../skald/train"
 import vocoder "../skald/vocoder"
 import common "common"
@@ -52,10 +53,10 @@ vocoder_resume_test :: proc() {
 		check(false, "cannot write the generated recordings")
 		return
 	}
-	files, fok := vocoder.audio_files(src)
+	files, fok := data.audio_files(src)
 	check(fok, "no audio files found in %s", src)
 	if !fok {return}
-	defer vocoder.audio_files_destroy(&files)
+	defer data.audio_files_destroy(&files)
 
 	tcfg := vocoder.VOCODER_TRAIN_DEFAULT
 	tcfg.steps = 6

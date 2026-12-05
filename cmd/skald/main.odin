@@ -89,6 +89,36 @@ commands:
       -o FILE          output (default vocode.wav)
       --threads N      CPU threads (default: one per core)
       --cpu            run on the CPU
+  spk-prepare CORPUS... [options]    compute the speaker encoder's features of
+                                     a corpus into a feature cache
+      CORPUS           a LibriTTS-R subset (train-clean-100, dev-clean, ...)
+                       or a folder of <speaker>/<chapter>/<file> audio
+      --out DIR        cache folder (default <data root>/prepared/speaker/<name>);
+                       a complete cache there is kept
+      --threads N      worker threads (default: one per core)
+  spk-train [options]                train the speaker encoder; a checkpoint in
+                                     the run folder is resumed
+      --data DIR,...   training caches (default prepared/speaker/train-clean-100
+                       and train-clean-360 under the data root)
+      --val DIR        held-out cache (default prepared/speaker/dev-clean)
+      --out DIR        run folder (default <data root>/runs/speaker)
+      --steps N        total steps (default 300000)
+      --speakers N     speakers per batch, 10 utterances each (default 64)
+      --hours H        stop after H hours with a checkpoint (one session)
+      --fresh          start over even if DIR has a checkpoint
+      --cpu            train on the CPU even if a GPU is available
+  spk-eval [options] [CACHE...]      equal error rates of the speaker encoder on
+                                     held-out caches (default dev-clean and
+                                     test-clean; a name or a folder)
+      --model FILE     encoder (default <data root>/runs/speaker/encoder.bin)
+      --per-speaker N  at most N utterances of each speaker (default all)
+      --embeddings F   write every utterance's embedding to F (TSV)
+      --cpu            run on the CPU
+  spk-similarity [options] FILE FILE...
+                                     cosine similarity of the first file's
+                                     speaker embedding to the others'
+      --model FILE     encoder (default <data root>/runs/speaker/encoder.bin)
+      --cpu            run on the CPU
   --version                          print the version
   --help                             print this help
 
@@ -128,6 +158,14 @@ main :: proc() {
 		code = cmd_voc_train(args[1:])
 	case "vocode":
 		code = cmd_vocode(args[1:])
+	case "spk-prepare":
+		code = cmd_spk_prepare(args[1:])
+	case "spk-train":
+		code = cmd_spk_train(args[1:])
+	case "spk-eval":
+		code = cmd_spk_eval(args[1:])
+	case "spk-similarity":
+		code = cmd_spk_similarity(args[1:])
 	case:
 		fmt.eprintfln("skald: unknown command %q", args[0])
 		fmt.eprint(USAGE)
@@ -905,18 +943,18 @@ cmd_voc_train :: proc(args: []string) -> int {
 		fmt.eprintln("skald voc-train: --steps and --batch must be positive")
 		return 2
 	}
-	files, fok := vocoder.audio_files(train_dir)
+	files, fok := data.audio_files(train_dir)
 	if !fok {
 		fmt.eprintfln("skald voc-train: no training audio in %s (LibriTTS-R layout, see README)", train_dir)
 		return 1
 	}
-	defer vocoder.audio_files_destroy(&files)
-	val_files, vok := vocoder.audio_files(val_dir)
+	defer data.audio_files_destroy(&files)
+	val_files, vok := data.audio_files(val_dir)
 	if !vok {
 		fmt.eprintfln("skald voc-train: no validation audio in %s", val_dir)
 		return 1
 	}
-	defer vocoder.audio_files_destroy(&val_files)
+	defer data.audio_files_destroy(&val_files)
 	if !train.make_run_dir(dir) {
 		fmt.eprintfln("skald voc-train: cannot create %s", dir)
 		return 1
@@ -1019,7 +1057,7 @@ cmd_vocode :: proc(args: []string) -> int {
 		return 1
 	}
 	defer vocoder.generator_free(&g)
-	x, xok := vocoder.load_mono(input, g.cfg.sample_rate)
+	x, xok := data.load_mono(input, g.cfg.sample_rate)
 	if !xok {
 		fmt.eprintfln("skald vocode: cannot read %s", input)
 		return 1

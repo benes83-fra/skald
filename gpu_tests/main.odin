@@ -10,6 +10,7 @@ package main
 import gpu "../wotan/wotan/gpu"
 import t "../wotan/wotan/tensor"
 import acoustic "../skald/acoustic"
+import speaker "../skald/speaker"
 import common "../tests/common"
 import text "../skald/text"
 import vocoder "../skald/vocoder"
@@ -66,6 +67,8 @@ main :: proc() {
 	gpu_determinism_test()
 	free_all(context.temp_allocator)
 	gpu_vocoder_parity_test()
+	free_all(context.temp_allocator)
+	gpu_speaker_parity_test()
 	free_all(context.temp_allocator)
 
 	if failures > 0 {
@@ -261,4 +264,52 @@ gpu_vocoder_parity_test :: proc() {
 	for x, i in r.grads.gen {differ += x != r2.grads.gen[i] ? 1 : 0}
 	check(differ == 0, "a second GPU run differs in %d values", differ)
 	fmt.printfln("    second run: %d of %d values differ", differ, len(r.train) + len(r.grads.disc) + len(r.grads.gen))
+}
+
+// The speaker encoder's parity run (tests/speaker_test.odin) on the GPU: the
+// embeddings, the first loss, the gradient norms and 5 training steps to f32
+// precision, no op on the CPU fallback, and a second run bitwise identical.
+gpu_speaker_parity_test :: proc() {
+	fmt.println("gpu_speaker_parity_test: speaker encoder and GE2E step on the GPU against PyTorch")
+	gpu.reset_stats()
+	e := common.speaker_parity_model()
+	defer speaker.encoder_free(&e)
+	speaker.encoder_to_device(&e)
+	r := common.speaker_parity_run(&e)
+	defer delete(r.grads)
+	st := gpu.stats()
+	fallbacks := 0
+	for op in t.Op {fallbacks += st.forward_fallbacks[op] + st.backward_fallbacks[op]}
+	rel :: proc(a, b: f64) -> f64 {return abs(a - b) / max(abs(b), 1e-300)}
+	de := 0.0
+	for x, i in r.embed[:2] {de = max(de, rel(x, common.REF_SPEAKER_EMBED[i]))}
+	dl := rel(r.loss, common.REF_SPEAKER_LOSS[0])
+	dg := 0.0
+	for k := 0; k + 1 < min(len(r.grads), len(common.REF_SPEAKER_GRADS)); k += 2 {
+		ref := common.REF_SPEAKER_GRADS[k + 1]
+		if ref > 1e-12 {dg = max(dg, abs(math.sqrt(r.grads[k + 1]) - math.sqrt(ref)) / math.sqrt(ref))}
+	}
+	dt := 0.0
+	for x, i in r.train {dt = max(dt, rel(x, common.REF_SPEAKER_TRAIN[i]))}
+	check(de <= 1e-5, "embeddings differ from torch by %.2e (relative)", de)
+	check(dl <= 1e-5, "loss differs from torch by %.2e (relative)", dl)
+	check(dg <= 1e-3, "gradient norms differ from torch by %.2e (relative)", dg)
+	check(dt <= 1e-4, "training losses and gradient norms differ from torch by %.2e (relative)", dt)
+	check(fallbacks == 0, "%d ops ran on the CPU fallback", fallbacks)
+	fmt.printfln("    embeddings %.1e, loss %.1e, gradient norms %.1e, 5 steps %.1e (relative to torch); %d launches, %d fallbacks", de, dl, dg, dt, st.dispatches, fallbacks)
+	if fallbacks > 0 {
+		for op in t.Op {
+			if n := st.forward_fallbacks[op] + st.backward_fallbacks[op]; n > 0 {fmt.printfln("    fallback %v: %d", op, n)}
+		}
+	}
+	e2 := common.speaker_parity_model()
+	defer speaker.encoder_free(&e2)
+	speaker.encoder_to_device(&e2)
+	r2 := common.speaker_parity_run(&e2)
+	defer delete(r2.grads)
+	differ := 0
+	for x, i in r.train {differ += x != r2.train[i] ? 1 : 0}
+	for x, i in r.grads {differ += x != r2.grads[i] ? 1 : 0}
+	check(differ == 0, "a second GPU run differs in %d values", differ)
+	fmt.printfln("    second run: %d of %d values differ", differ, len(r.train) + len(r.grads))
 }

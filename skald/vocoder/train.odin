@@ -4,7 +4,6 @@ import gpu "../../wotan/wotan/gpu"
 import nn "../../wotan/wotan/nn"
 import t "../../wotan/wotan/tensor"
 import audio "../audio"
-import audio_decode "../audio_decode"
 import data "../data"
 import dsp "../dsp"
 import train "../train"
@@ -12,8 +11,6 @@ import "core:fmt"
 import "core:math"
 import "core:mem/virtual"
 import "core:os"
-import "core:path/filepath"
-import "core:slice"
 import "core:strings"
 import "core:time"
 
@@ -232,18 +229,6 @@ mel_config :: proc(cfg: Vocoder_Config) -> dsp.Mel_Config {
 	return m
 }
 
-// Reads an audio file as mono samples at `rate`.
-load_mono :: proc(path: string, rate: int, allocator := context.allocator) -> (x: []f64, ok: bool) {
-	a := audio_decode.load(path, context.temp_allocator) or_return
-	if a.channels > 1 {a = audio.downmix(a, context.temp_allocator)}
-	if a.sample_rate != rate {
-		a = audio.resample(a, rate, context.temp_allocator) or_return
-	}
-	x = make([]f64, len(a.samples), allocator)
-	copy(x, a.samples)
-	return x, len(x) > 0
-}
-
 // A batch of training segments as tensors (on the device when `on_device`).
 Segment_Batch :: struct {
 	mel:  ^t.Tensor, // [B, T, n_mels], T = segment / hop + 1
@@ -267,7 +252,7 @@ segment_batch_load :: proc(files: []string, pick: []int, cfg: Vocoder_Config, tc
 	mels := make([]f64, B * T * cfg.n_mels, context.temp_allocator)
 	wav := make([]f64, B * L, context.temp_allocator)
 	for f, i in pick {
-		x := load_mono(files[f], cfg.sample_rate, context.temp_allocator) or_return
+		x := data.load_mono(files[f], cfg.sample_rate, context.temp_allocator) or_return
 		gain := tcfg.gain_lo + (tcfg.gain_hi - tcfg.gain_lo) * f64(data.split_mix_next(r) >> 11) / f64(u64(1) << 53)
 		peak := 0.0
 		for v in x {peak = max(peak, abs(v))}
@@ -435,7 +420,7 @@ validation_set_make :: proc(files: []string, cfg: Vocoder_Config, tcfg: Train_Co
 	max_len := int(tcfg.eval_seconds * f64(cfg.sample_rate)) / cfg.hop * cfg.hop
 	for i in 0 ..< n {
 		f := files[i * len(files) / n]
-		x, ok := load_mono(f, cfg.sample_rate)
+		x, ok := data.load_mono(f, cfg.sample_rate)
 		if !ok {continue}
 		L := min(len(x), max_len) / cfg.hop * cfg.hop
 		if L < cfg.n_fft {
@@ -587,32 +572,4 @@ vocode :: proc(g: ^Generator, mel: dsp.Mel_Spectrogram, scope: ^t.Graph_Scope = 
 // The log-mel of 24 kHz samples with the vocoder's settings.
 log_mel_of :: proc(x: []f64, cfg: Vocoder_Config, allocator := context.allocator) -> dsp.Mel_Spectrogram {
 	return dsp.log_mel_spectrogram(x, mel_config(cfg), allocator)
-}
-
-// The audio files (.wav, .flac, .mp3) under a folder, at any depth, sorted.
-Audio_Files :: struct {
-	paths: []string,
-}
-
-audio_files :: proc(dir: string) -> (f: Audio_Files, ok: bool) {
-	list := make([dynamic]string)
-	walk :: proc(dir: string, list: ^[dynamic]string) {
-		for e in dir_entries(dir, context.temp_allocator) {
-			if e.is_dir {
-				walk(e.path, list)
-				continue
-			}
-			ext := strings.to_lower(filepath.ext(e.path), context.temp_allocator)
-			if ext == ".wav" || ext == ".flac" || ext == ".mp3" {append(list, strings.clone(e.path))}
-		}
-	}
-	walk(dir, &list)
-	slice.sort(list[:])
-	return {paths = list[:]}, len(list) > 0
-}
-
-audio_files_destroy :: proc(f: ^Audio_Files) {
-	for p in f.paths {delete(p)}
-	delete(f.paths)
-	f^ = {}
 }

@@ -102,6 +102,18 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	vocoder_resume_test()
 	free_all(context.temp_allocator)
+	speaker_parity_test()
+	free_all(context.temp_allocator)
+	speaker_eer_test()
+	free_all(context.temp_allocator)
+	speaker_features_test()
+	free_all(context.temp_allocator)
+	speaker_windows_test()
+	free_all(context.temp_allocator)
+	speaker_cache_test()
+	free_all(context.temp_allocator)
+	speaker_resume_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)

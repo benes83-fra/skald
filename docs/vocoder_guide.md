@@ -62,7 +62,7 @@ skald voc-train --hours 2       # one session: stops after 2 hours with a checkp
 Running the same command again continues from the checkpoint; `--fresh` starts over.
 
 **Data**
-- Every `.wav`, `.flac` or `.mp3` file under `--data` (any depth) is a training clip, read as mono at 24 kHz (`audio_files`, `load_mono`).
+- Every `.wav`, `.flac` or `.mp3` file under `--data` (any depth) is a training clip, read as mono at 24 kHz (`data.audio_files`, `data.load_mono`).
 - Each epoch visits the clips in a shuffled order, `batch` per step.
 - Each clip is scaled to a random peak level between −6 and −1 dB. A random window of 16,384 samples (0.68 s, 65 frames) is cut from it; shorter clips are repeated to that length.
 - The window's log-mel is the generator's input and the mel loss's target.

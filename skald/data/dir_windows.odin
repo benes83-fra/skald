@@ -1,5 +1,5 @@
 #+build windows
-package vocoder
+package data
 
 import "core:os"
 import win32 "core:sys/windows"
