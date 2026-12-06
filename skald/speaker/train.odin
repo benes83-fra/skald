@@ -188,13 +188,22 @@ Train_Result :: struct {
 // speakers, utterances and windows come from cfg.seed and the step, so a
 // resumed run repeats the uninterrupted one. In `run_dir`: log.csv;
 // checkpoint.bin (encoder and Adam state) every cfg.checkpoint_every steps,
-// at a session stop and at the end; encoder.bin at each validation.
+// at a session stop and at the end; encoder.bin at each validation, and
+// encoder_best.bin when a validation has the lowest equal error rate so far
+// (a resumed run compares with the encoder_best.bin it finds).
 speaker_train :: proc(e: ^Encoder, opt: ^nn.Adam, pool: ^Speaker_Pool, val: ^Validation_Set, cfg: Train_Config, log: ^train.Run_Log, run_dir: string, start_step := 0) -> (result: Train_Result, ok: bool) {
 	if len(pool.speakers) < cfg.speakers || cfg.utterances < 2 {
 		return {}, false
 	}
 	ckpt := train.run_file(run_dir, "checkpoint.bin", context.temp_allocator)
 	model_path := train.run_file(run_dir, "encoder.bin", context.temp_allocator)
+	best_path := train.run_file(run_dir, "encoder_best.bin", context.temp_allocator)
+	best_eer := -1.0
+	if start_step > 0 {
+		if info, iok := encoder_file_info(best_path); iok && info.step <= start_step {
+			best_eer = info.val_eer
+		}
+	}
 	scope: t.Graph_Scope
 	defer t.graph_scope_destroy(&scope)
 	scratch: virtual.Arena
@@ -223,8 +232,14 @@ speaker_train :: proc(e: ^Encoder, opt: ^nn.Adam, pool: ^Speaker_Pool, val: ^Val
 		evaluate := step % cfg.eval_every == 0 || step == cfg.steps
 		if evaluate {
 			result.val = validate(e, val, &scope)
-			if !encoder_save(e, model_path, nil, step) {
+			if !encoder_save(e, model_path, nil, step, result.val.eer) {
 				return result, false
+			}
+			if best_eer < 0 || result.val.eer < best_eer {
+				best_eer = result.val.eer
+				if !encoder_save(e, best_path, nil, step, result.val.eer) {
+					return result, false
+				}
 			}
 		}
 		stop := cfg.max_seconds > 0 && time.duration_seconds(time.tick_since(session)) >= cfg.max_seconds

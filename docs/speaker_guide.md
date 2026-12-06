@@ -44,13 +44,30 @@ skald spk-prepare train-clean-100 train-clean-360 dev-clean test-clean
 - Files that cannot be read, are silent or are shorter than one window of audio after trimming are skipped.
 - On a Ryzen 7 6800H with 16 threads, dev-clean (5,736 utterances, 8.9 hours) takes 8 seconds and 512 MB.
 
-`cache_open`, `cache_read` (frames of one utterance) and `cache_mel` (a whole utterance) read a cache.
+`cache_open`, `cache_read` (frames of one utterance) and `cache_mel` (a whole utterance) read a cache. Training reads the frames it needs from `mels.bin` at each step, so a cache need not fit in memory.
+
+### Common Voice
+
+LibriTTS-R's training sets have 1,068 speakers. Common Voice English (CC0, from the Mozilla Data Collective) adds tens of thousands more. Most of its speakers recorded only a few clips, so `tools/cv_subset.py` takes a subset from the downloaded archive, streaming it once without unpacking it:
+
+```
+python -I tools/cv_subset.py cv-corpus-27.0-2026-09-11-en.tar.gz <data root>/cv-en-27
+skald spk-prepare <data root>/cv-en-27
+```
+
+- Only validated clips (`validated.tsv`) of at least 3 s (`clip_durations.tsv`) count.
+- A speaker (`client_id`) takes part with at least 10 such clips, and keeps at most 20, chosen at random with a fixed seed (`--min-clips`, `--per-speaker`, `--min-seconds`, `--seed`).
+- The clips are written as `<speaker>/cv/<id>.mp3`, the speaker folder being the first 16 hex digits of `client_id`. Common Voice records no sessions, so each speaker's clips are one chapter.
+- `speakers.tsv` lists each speaker's client_id, clip count, gender and accent. `--dry-run` only reports the selection.
+
+From version 27.0 (95 GB compressed, 1.93 million validated clips of 84,779 speakers), this gives 385,152 clips of 22,865 speakers. The stream takes 24 minutes. The cache holds 477 hours after trimming, takes 27.5 GB and 16 minutes to build, and 22,587 of its speakers have the 10 utterances of 160 frames training needs. Of the speakers who give a gender, 8,498 are male and 2,669 female; 11,692 give none.
 
 ## Training
 
 ```
 skald spk-train                 # train-clean-100 and train-clean-360, validated on dev-clean, into <data root>/runs/speaker
 skald spk-train --hours 2       # one session: stops after 2 hours with a checkpoint
+skald spk-train --data <data root>/prepared/speaker/train-clean-100,<data root>/prepared/speaker/train-clean-360,<data root>/prepared/speaker/cv-en-27
 ```
 
 Running the same command again continues from the checkpoint; `--fresh` starts over.
@@ -82,6 +99,7 @@ Running the same command again continues from the checkpoint; `--fresh` starts o
 - `log.csv`: one row every 100 steps, with the validation columns −1 between validations.
 - `checkpoint.bin`: the encoder and its Adam state, every 1,000 steps, at a session stop and at the end.
 - `encoder.bin`: the encoder alone, at each validation.
+- `encoder_best.bin`: the encoder of the validation with the lowest `val_eer` so far. A resumed run keeps comparing with it; a run from step 0 replaces it.
 
 `speaker_train` is the library form of the command and `encoder_step` is one step.
 
@@ -104,7 +122,7 @@ skald spk-eval --embeddings emb.tsv dev-clean            # also writes every utt
 
 ## Files
 
-`encoder_save(&e, path, opt, step)` writes a wotan parameter file whose metadata line holds the feature settings, the sizes and the step (`skald-speaker 1 sample_rate=16000 n_fft=512 ...`). `encoder_load(path, opt)` rebuilds the encoder from it. A feature cache records its feature settings, and training refuses caches whose settings differ from the encoder's.
+`encoder_save(&e, path, opt, step)` writes a wotan parameter file whose metadata line holds the feature settings, the sizes and the step (`skald-speaker 1 sample_rate=16000 n_fft=512 ... step=25000`); a file saved after a validation also holds its equal error rate (`val_eer=0.1028`). `encoder_load(path, opt)` rebuilds the encoder from it. A feature cache records its feature settings, and training refuses caches whose settings differ from the encoder's.
 
 ## Validation against references
 

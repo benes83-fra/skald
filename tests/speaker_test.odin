@@ -207,7 +207,7 @@ speaker_resume_test :: proc() {
 	tcfg.utterances = 2
 	tcfg.learning_rate = 1e-3
 	tcfg.checkpoint_every = 3
-	tcfg.eval_every = 1000
+	tcfg.eval_every = 2
 	tcfg.log_every = 1000
 
 	run :: proc(cfg: speaker.Encoder_Config, tcfg: speaker.Train_Config, pool: ^speaker.Speaker_Pool, val: ^speaker.Validation_Set, dir: string, resume: bool) -> [dynamic]f64 {
@@ -249,7 +249,11 @@ speaker_resume_test :: proc() {
 		for v, i in full {differ += v != resumed[i] ? 1 : 0}
 	}
 	check(differ == 0, "%d of %d parameter values differ between the uninterrupted and the resumed run", differ, len(full))
-	_, serr := os.stat(filepath.join({full_dir, "encoder.bin"}, context.temp_allocator) or_else "", context.temp_allocator)
-	check(serr == nil, "no encoder.bin after the last step")
-	fmt.printfln("    %d speakers in the pool, 6 steps with a checkpoint at step 3: resumed run identical (%d of %d values differ)", len(pool.speakers), differ, len(full))
+	last, lok := speaker.encoder_file_info(filepath.join({full_dir, "encoder.bin"}, context.temp_allocator) or_else "")
+	check(lok && last.step == 6 && last.val_eer >= 0, "encoder.bin after the last step: ok %v, step %d, val_eer %v", lok, last.step, last.val_eer)
+	best, bok := speaker.encoder_file_info(filepath.join({full_dir, "encoder_best.bin"}, context.temp_allocator) or_else "")
+	check(bok && best.val_eer >= 0 && best.val_eer <= last.val_eer && best.step % 2 == 0, "encoder_best.bin: ok %v, step %d, val_eer %v (last %v)", bok, best.step, best.val_eer, last.val_eer)
+	best_resumed, rok := speaker.encoder_file_info(filepath.join({half_dir, "encoder_best.bin"}, context.temp_allocator) or_else "")
+	check(rok && best_resumed.step == best.step && best_resumed.val_eer == best.val_eer, "encoder_best.bin of the resumed run: step %d, val_eer %v (uninterrupted: step %d, %v)", best_resumed.step, best_resumed.val_eer, best.step, best.val_eer)
+	fmt.printfln("    %d speakers in the pool, 6 steps with a checkpoint at step 3: resumed run identical (%d of %d values differ), encoder_best.bin step %d (EER %.3f) in both", len(pool.speakers), differ, len(full), best.step, best.val_eer)
 }

@@ -9,16 +9,19 @@ import "core:strings"
 // Encoder files are wotan parameter files (nn.save_parameters) whose metadata
 // is one line of text:
 //
-//     skald-speaker 1 sample_rate=16000 n_fft=512 ... step=100000
+//     skald-speaker 1 sample_rate=16000 n_fft=512 ... step=100000 val_eer=0.042
 //
 // `encoder.bin` holds the weights; the training checkpoint
-// `checkpoint.bin` also holds the Adam state.
+// `checkpoint.bin` also holds the Adam state. `val_eer`, the validation equal
+// error rate at that step, is only there if the file was saved after a
+// validation.
 
 ENCODER_FILE_MAGIC :: "skald-speaker"
 
-// Saves the encoder (with `opt` its Adam state) and the step, through a
-// temporary file and a rename.
-encoder_save :: proc(e: ^Encoder, path: string, opt: ^nn.Adam = nil, step := 0) -> bool {
+// Saves the encoder (with `opt` its Adam state), the step and (if not
+// negative) the validation equal error rate, through a temporary file and a
+// rename.
+encoder_save :: proc(e: ^Encoder, path: string, opt: ^nn.Adam = nil, step := 0, val_eer := -1.0) -> bool {
 	c := e.cfg
 	meta := fmt.tprintf(
 		"%s 1 sample_rate=%d n_fft=%d win_length=%d hop=%d n_mels=%d mel_floor=%v level_db=%v hidden=%d layers=%d embed=%d frames=%d step=%d",
@@ -36,6 +39,9 @@ encoder_save :: proc(e: ^Encoder, path: string, opt: ^nn.Adam = nil, step := 0) 
 		c.frames,
 		step,
 	)
+	if val_eer >= 0 {
+		meta = fmt.tprintf("%s val_eer=%v", meta, val_eer)
+	}
 	ps := encoder_parameters(e, context.temp_allocator)
 	tmp := strings.concatenate({path, ".tmp"}, context.temp_allocator)
 	if !nn.save_parameters(tmp, ps[:], opt, transmute([]u8)meta) {
@@ -45,8 +51,9 @@ encoder_save :: proc(e: ^Encoder, path: string, opt: ^nn.Adam = nil, step := 0) 
 }
 
 Encoder_File_Info :: struct {
-	cfg:  Encoder_Config,
-	step: int,
+	cfg:     Encoder_Config,
+	step:    int,
+	val_eer: f64, // -1: not recorded
 }
 
 encoder_file_info :: proc(path: string) -> (info: Encoder_File_Info, ok: bool) {
@@ -59,6 +66,7 @@ encoder_file_info :: proc(path: string) -> (info: Encoder_File_Info, ok: bool) {
 		return {}, false
 	}
 	c := &info.cfg
+	info.val_eer = -1
 	Key_Int :: struct {
 		key: string,
 		p:   ^int,
@@ -87,6 +95,11 @@ encoder_file_info :: proc(path: string) -> (info: Encoder_File_Info, ok: bool) {
 			return {}, false
 		}
 		key, val := f[:eq], f[eq + 1:]
+		if key == "val_eer" {
+			v, vok := strconv.parse_f64(val)
+			if !vok {return {}, false}
+			info.val_eer = v
+		}
 		for e in ints {
 			if e.key == key {
 				v, vok := strconv.parse_int(val)
