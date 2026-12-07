@@ -62,21 +62,30 @@ skald spk-prepare <data root>/cv-en-27
 
 From version 27.0 (95 GB compressed, 1.93 million validated clips of 84,779 speakers), this gives 385,152 clips of 22,865 speakers. The stream takes 24 minutes. The cache holds 477 hours after trimming, takes 27.5 GB and 16 minutes to build, and 22,587 of its speakers have the 10 utterances of 160 frames training needs. Of the speakers who give a gender, 8,498 are male and 2,669 female; 11,692 give none.
 
+Training on this subset next to LibriTTS-R made the encoder worse on dev-clean, both with uniform batches (95% Common Voice speakers: 20.4% EER at step 5,000, 18.4% at 15,000) and with half of each batch from each (16.1% at 5,000, 13.8% at 15,000), against 11.1% and 9.8% for LibriTTS-R alone. Each Common Voice speaker is one recording session, so the encoder can tell them apart by microphone and room, which does not carry over. The default training therefore uses LibriTTS-R only, with augmentation instead.
+
 ## Training
 
 ```
 skald spk-train                 # train-clean-100 and train-clean-360, validated on dev-clean, into <data root>/runs/speaker
 skald spk-train --hours 2       # one session: stops after 2 hours with a checkpoint
-skald spk-train --data <data root>/prepared/speaker/train-clean-100,<data root>/prepared/speaker/train-clean-360,<data root>/prepared/speaker/cv-en-27
+skald spk-train --augment --out <data root>/runs/speaker_aug   # with augmentation
 ```
 
-Running the same command again continues from the checkpoint; `--fresh` starts over.
+Running the same command again continues from the checkpoint; `--fresh` starts over. Options are not stored in the checkpoint, so every session of a run needs the same ones (`--augment` in particular). `--data` replaces the training caches with a comma-separated list of cache folders.
 
 **Batches**
 - Each step draws 64 different speakers and 10 different utterances of each, as Real-Time-Voice-Cloning does.
 - Each utterance gives one random 160-frame window.
 - Only speakers with at least 10 utterances of at least 160 frames take part, and only those utterances.
 - The draws come from the seed and the step, so a resumed run repeats the uninterrupted one.
+
+**Augmentation** (`--augment`, `AUGMENT_DEFAULT`, `augment.odin`). Without it, the encoder learns LibriTTS-R's 1,068 speakers by heart: the training loss keeps falling while the dev-clean EER is lowest at step 10,000 and rises after. With it, half of the windows are changed, each by a random non-empty combination of:
+- **Reverberation:** RT60 0.2–0.8 s, direct-to-reverberant ratio −3 to 10 dB. Each band's power gets an exponentially decaying tail; up to 50 frames before the window supply the tail of its first frames.
+- **Noise:** coloured Gaussian noise (power ∝ 1/f^β, β from 0 to 2) at 5–30 dB SNR, added in power. The noise mels are made once, when training starts: 8,192 frames for each of 5 values of β, as the STFT of windowed white noise would give them (complex Gaussian bins convolved with the Hann window's spectrum). A window takes a random stretch of one of them.
+- **Channel EQ:** a smooth gain curve over the bands, a tilt of up to ±6 dB and three cosines of up to ±2 dB.
+
+The cache holds log-mels, not audio, so all of this is done on the mel bands, ignoring phase; the tests compare each with the same done on audio. Afterwards a window is scaled back to its energy before (utterances are level-normalised) and floored at log 1e-5. The draws come from a second random stream of the seed and the step: the windows are the same as without augmentation, and a resumed run repeats the uninterrupted one. It adds about 1% to a step.
 
 **Loss** (GE2E softmax, `ge2e_loss`), computed exactly as Real-Time-Voice-Cloning computes it:
 - Each speaker's centroid is the mean of its 10 embeddings, divided by its length + 1e-5.
@@ -132,4 +141,9 @@ skald spk-eval --embeddings emb.tsv dev-clean            # also writes every utt
 | The same on the GPU | the same | float32 precision, no CPU fallback; a second run bitwise identical |
 | The equal error rate | `sklearn.metrics.roc_curve`, interpolated where 1 − TPR crosses FPR | equal |
 | The features of a test signal and of three LibriTTS-R utterances | librosa (`effects.trim`, `feature.melspectrogram`) after `scipy.signal.resample_poly` | within 1e-10 (relative) |
-| Resuming | 6 steps against 3, a checkpoint and 3 more, on a generated corpus | identical parameters |
+| Resuming | 6 steps with augmentation against 3, a checkpoint and 3 more, on a generated corpus | identical parameters |
+| Generated noise mels (β 0 and 2) | the log-mel of real white and brown Gaussian noise | per-band mean (up to a common offset) within 0.4 dB, per-band spread within 0.25 dB |
+| Channel EQ (12 dB tilt, 3 dB ripple) on a dev-clean utterance | the utterance filtered by the gain curve interpolated over frequency | 0.13 dB mean difference (the clean log-mel differs by 3.5 dB) |
+| Noise mixing at 10 dB SNR | the log-mel of the utterance plus white noise | 0.65 dB (clean: 16.8 dB) |
+| Reverberation (RT60 0.5 s, DRR 3 dB) | the utterance convolved with a synthetic room response (direct sound and an exponentially decaying Gaussian tail) | 1.9 dB (clean: 7.7 dB) |
+| Augmented batches | the batch without augmentation | the unaugmented windows identical; reproducible from the seeds |

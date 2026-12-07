@@ -18,7 +18,9 @@ the mel magnitudes M = exp(log-mel) of each band:
                    Gaussian bins smoothed by the analysis window's spectrum
                    (as the STFT of windowed white noise), their magnitudes
                    through the mel filterbank, scaled to an SNR over the
-                   window and added in power, M² + N²
+                   window and added in power, M² + N²; the noise of a window
+                   is a random stretch of a bank made once per colour
+                   (NOISE_COLOURS betas over the range)
     channel EQ     a smooth gain curve over the bands (a tilt and 3 cosines),
                    added to the log-mel
 
@@ -68,7 +70,13 @@ Augmenter :: struct {
 	lo, hi: []int, // the non-zero bins [lo, hi) of each band
 	freqs:  []f64, // bin centre frequencies (Hz)
 	kernel: []complex128, // the analysis window's DFT at bins -KERNEL_TAPS ..= KERNEL_TAPS
+	noise:  [NOISE_COLOURS][]f64, // NOISE_BANK_FRAMES noise mel frames per beta
 }
+
+// Noise colours (betas evenly over cfg.noise_beta) and frames per colour in
+// the noise bank.
+NOISE_COLOURS :: 5
+NOISE_BANK_FRAMES :: 8192
 
 // Bins of the window's spectrum on each side (its main lobe and first side
 // lobe: Hann of 400 samples in a 512-point FFT is zero at ±2.56 bins).
@@ -99,9 +107,23 @@ augmenter_make :: proc(enc: Encoder_Config, cfg := AUGMENT_DEFAULT, allocator :=
 	a.kernel = make([]complex128, 2 * KERNEL_TAPS + 1, allocator)
 	for &c, i in a.kernel {
 		j := f64(i - KERNEL_TAPS)
-		for v, n in w {c += complex(v, 0) * dsp.unit_phasor(-2 * math.PI * j * f64(n) / f64(enc.n_fft))}
+		for v, n in w {
+			angle := -2 * math.PI * j * f64(n) / f64(enc.n_fft)
+			c += complex(v * math.cos(angle), v * math.sin(angle))
+		}
+	}
+	r := data.Split_Mix{0x6e6f697365}
+	for &bank, i in a.noise {
+		bank = make([]f64, NOISE_BANK_FRAMES * enc.n_mels, allocator)
+		augment_noise_mel(&a, noise_colour(cfg, i), NOISE_BANK_FRAMES, &r, bank)
 	}
 	return
+}
+
+// The beta of noise colour i.
+@(private)
+noise_colour :: proc(cfg: Augment_Config, i: int) -> f64 {
+	return cfg.noise_beta[0] + (cfg.noise_beta[1] - cfg.noise_beta[0]) * f64(i) / (NOISE_COLOURS - 1)
 }
 
 augmenter_destroy :: proc(a: ^Augmenter) {
@@ -110,6 +132,7 @@ augmenter_destroy :: proc(a: ^Augmenter) {
 	delete(a.hi, allocator)
 	delete(a.freqs, allocator)
 	delete(a.kernel, allocator)
+	for b in a.noise {delete(b, allocator)}
 	dsp.mel_filterbank_destroy(&a.fb)
 	a^ = {}
 }
@@ -215,8 +238,9 @@ augment_eq_curve :: proc(a: ^Augmenter, r: ^data.Split_Mix, gains_db: []f64) {
 }
 
 // Augments one window in place: L holds `ctx` frames before the window and
-// then the window's frames ([ctx + frames, n_mels]); only the window's frames
-// change. With probability cfg.p, a random non-empty combination of
+// then the window's frames ([ctx + frames, n_mels], at most
+// NOISE_BANK_FRAMES); the window's frames become the augmented ones (the
+// context frames may change too). With probability cfg.p, a random non-empty combination of
 // reverberation, noise and channel EQ is applied (in that order), then the
 // window is scaled back to its energy before and floored. Returns what was
 // applied (empty: the window is untouched).
@@ -232,10 +256,9 @@ augment_window :: proc(a: ^Augmenter, L: []f64, ctx: int, r: ^data.Split_Mix) ->
 		augment_reverb(L, F, uniform(r, a.cfg.rt60), uniform(r, a.cfg.drr_db), f64(a.enc.hop) / f64(a.enc.sample_rate))
 	}
 	if .Noise in kinds {
-		beta, snr := uniform(r, a.cfg.noise_beta), uniform(r, a.cfg.snr_db)
-		N := make([]f64, len(win), context.temp_allocator)
-		augment_noise_mel(a, beta, frames, r, N)
-		augment_add_noise(win, N, snr)
+		bank := a.noise[data.split_mix_next(r) % NOISE_COLOURS]
+		start := int(data.split_mix_next(r) % u64(NOISE_BANK_FRAMES - frames + 1))
+		augment_add_noise(win, bank[start * F:][:len(win)], uniform(r, a.cfg.snr_db))
 	}
 	if .EQ in kinds {
 		g := make([]f64, F, context.temp_allocator)

@@ -72,8 +72,11 @@ speaker_augment_test :: proc() {
 	// channel EQ
 	{
 		g := make([]f64, F, context.temp_allocator)
-		speaker.augment_eq_curve(&a, &r, g)
-		g[0], g[F - 1] = 4, -6 // make sure the curve is far from flat
+		// a 12 dB tilt and a 3 dB ripple
+		for &v, m in g {
+			x := f64(m) / f64(F - 1)
+			v = 12 * (x - 0.5) + 3 * math.cos(3 * math.PI * x)
+		}
 		centres := make([]f64, F, context.temp_allocator)
 		lo, hi := dsp.hz_to_mel(0, mc.scale), dsp.hz_to_mel(sr / 2, mc.scale)
 		for &c, m in centres {c = dsp.mel_to_hz(lo + f64(m + 1) * (hi - lo) / f64(F + 1), mc.scale)}
@@ -83,7 +86,7 @@ speaker_augment_test :: proc() {
 		want := dsp.log_mel_spectrogram(aug_filter(speech, n, gains), mc, context.temp_allocator).data
 		got := aug_clone(clean)
 		speaker.augment_eq(got, g)
-		aug_compare("channel EQ", got, want, clean, 0.25)
+		aug_compare("channel EQ (12 dB tilt, 3 dB ripple)", got, want, clean, 0.25)
 	}
 
 	// white noise at 10 dB SNR, with the noise's own log-mel
