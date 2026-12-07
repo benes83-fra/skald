@@ -142,8 +142,8 @@ cmd_spk_train :: proc(args: []string) -> int {
 			i += 1
 		case "--fresh":
 			fresh = true
-		case "--augment":
-			cfg.augment = speaker.AUGMENT_DEFAULT
+		case "--no-augment":
+			cfg.augment = {}
 		case "--cpu":
 			cpu_only = true
 		case:
@@ -259,15 +259,21 @@ cmd_spk_train :: proc(args: []string) -> int {
 }
 
 default_speaker_model :: proc() -> string {
-	return train.run_file(data.data_root(context.temp_allocator), "runs/speaker/encoder.bin", context.temp_allocator)
+	return train.run_file(data.data_root(context.temp_allocator), "runs/speaker/encoder_best.bin", context.temp_allocator)
 }
 
 cmd_spk_eval :: proc(args: []string) -> int {
 	model := default_speaker_model()
 	per_speaker := 0
 	emb_out := ""
+	enrol, group := 0, 1
 	cpu_only := false
-	dirs := make([dynamic]string, context.temp_allocator)
+	// the cache folders outlive the temporary allocator, which is freed after each
+	dirs := make([dynamic]string)
+	defer {
+		for d in dirs {delete(d)}
+		delete(dirs)
+	}
 	for i := 0; i < len(args); i += 1 {
 		value := i + 1 < len(args) ? args[i + 1] : ""
 		switch args[i] {
@@ -280,6 +286,12 @@ cmd_spk_eval :: proc(args: []string) -> int {
 		case "--embeddings":
 			emb_out = value
 			i += 1
+		case "--enrol":
+			enrol, _ = strconv.parse_int(value)
+			i += 1
+		case "--group":
+			group, _ = strconv.parse_int(value)
+			i += 1
 		case "--cpu":
 			cpu_only = true
 		case:
@@ -289,11 +301,15 @@ cmd_spk_eval :: proc(args: []string) -> int {
 			}
 			d := args[i]
 			if !os.is_dir(d) {d = speaker_cache_dir(d)}
-			append(&dirs, d)
+			append(&dirs, strings.clone(d))
 		}
 	}
+	if enrol < 0 || group < 1 {
+		fmt.eprintln("skald spk-eval: --enrol must be at least 0 and --group at least 1")
+		return 2
+	}
 	if len(dirs) == 0 {
-		append(&dirs, speaker_cache_dir("dev-clean"), speaker_cache_dir("test-clean"))
+		append(&dirs, strings.clone(speaker_cache_dir("dev-clean")), strings.clone(speaker_cache_dir("test-clean")))
 	}
 	e, step, ok := speaker.encoder_load(model)
 	if !ok {
@@ -351,6 +367,15 @@ cmd_spk_eval :: proc(args: []string) -> int {
 		fmt.printfln("    EER %.2f %% at cosine %.3f (%d target, %d non-target pairs)", 100 * rate, thr, len(all.same), len(all.other))
 		fmt.printfln("    across sessions (target pairs of different chapters): EER %.2f %% at cosine %.3f (%d target pairs)", 100 * rate_s, thr_s, len(cross.same))
 		fmt.printfln("    mean cosine: same speaker %.3f, same speaker across sessions %.3f, different speakers %.3f", mean(all.same[:]), mean(cross.same[:]), mean(all.other[:]))
+		if enrol > 0 {
+			en := speaker.enrolment_scores(emb, vs.speakers, enrol, group)
+			defer speaker.pair_scores_destroy(&en)
+			rate_e, thr_e := speaker.eer(en.same[:], en.other[:])
+			m1, t1 := speaker.miss_rate_at(en.same[:], en.other[:], 0.01)
+			m01, t01 := speaker.miss_rate_at(en.same[:], en.other[:], 0.001)
+			fmt.printfln("    enrolment of %d utterances against tests of %d (%d target, %d non-target trials): EER %.2f %% at cosine %.3f", enrol, group, len(en.same), len(en.other), 100 * rate_e, thr_e)
+			fmt.printfln("    misses at 1 %% false acceptance: %.2f %% (cosine %.3f); at 0.1 %%: %.2f %% (cosine %.3f)", 100 * m1, t1, 100 * m01, t01)
+		}
 		if emb_file != nil {
 			name := filepath.base(filepath.clean(d, context.temp_allocator) or_else d)
 			for row, i in emb {

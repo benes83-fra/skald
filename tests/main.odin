@@ -106,6 +106,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	speaker_eer_test()
 	free_all(context.temp_allocator)
+	speaker_enrolment_test()
+	free_all(context.temp_allocator)
 	speaker_features_test()
 	free_all(context.temp_allocator)
 	speaker_windows_test()

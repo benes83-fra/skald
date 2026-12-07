@@ -257,3 +257,31 @@ speaker_resume_test :: proc() {
 	check(rok && best_resumed.step == best.step && best_resumed.val_eer == best.val_eer, "encoder_best.bin of the resumed run: step %d, val_eer %v (uninterrupted: step %d, %v)", best_resumed.step, best_resumed.val_eer, best.step, best.val_eer)
 	fmt.printfln("    %d speakers in the pool, 6 steps with a checkpoint at step 3: resumed run identical (%d of %d values differ), encoder_best.bin step %d (EER %.3f) in both", len(pool.speakers), differ, len(full), best.step, best.val_eer)
 }
+
+// Enrolment verification on hand-made embeddings: speaker 0 enrolled on two
+// utterances along x and tested on a group of x and (0.6, 0.8, 0), whose
+// normalised mean scores 2/√5 against its own enrolment and 1/√5 against
+// speaker 1's; speaker 1 has a group left over that is dropped; speaker 2
+// has too few utterances to take part. The miss rate at a fixed false
+// acceptance on a small hand-checked list.
+speaker_enrolment_test :: proc() {
+	fmt.println("speaker_enrolment_test: verification against averaged enrolments, miss rate at a false-acceptance rate")
+	x, y, z := []f64{1, 0, 0}, []f64{0, 1, 0}, []f64{0, 0, 1}
+	emb := [][]f64{x, x, x, {0.6, 0.8, 0}, y, y, y, y, y, z, z, z}
+	spk := []int{0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2}
+	p := speaker.enrolment_scores(emb, spk, 2, 2)
+	defer speaker.pair_scores_destroy(&p)
+	ok := len(p.same) == 2 && len(p.other) == 2
+	if ok {
+		r5 := 1 / math.sqrt(5.0)
+		ok = abs(p.same[0] - 2 * r5) < 1e-12 && abs(p.other[0] - r5) < 1e-12 && abs(p.same[1] - 1) < 1e-12 && abs(p.other[1]) < 1e-12
+	}
+	check(ok, "enrolment scores: targets %v, non-targets %v", p.same[:], p.other[:])
+	same := []f64{0.9, 0.8, 0.5, 0.2}
+	other := []f64{0.1, 0.6, 0.3, 0.7}
+	m, thr := speaker.miss_rate_at(same, other, 0.5)
+	check(m == 0.25 && thr == 0.3, "at 50%% false acceptance: miss %v at %v (want 0.25 at 0.3)", m, thr)
+	m, thr = speaker.miss_rate_at(same, other, 0.25)
+	check(m == 0.5 && thr == 0.6, "at 25%% false acceptance: miss %v at %v (want 0.5 at 0.6)", m, thr)
+	fmt.printfln("    enrolment trials: targets %.4f %.4f, non-targets %.4f %.4f; miss rates 0.25 and 0.5 at 50%% and 25%% false acceptance", p.same[0], p.same[1], p.other[0], p.other[1])
+}

@@ -69,10 +69,10 @@ Training on this subset next to LibriTTS-R made the encoder worse on dev-clean, 
 ```
 skald spk-train                 # train-clean-100 and train-clean-360, validated on dev-clean, into <data root>/runs/speaker
 skald spk-train --hours 2       # one session: stops after 2 hours with a checkpoint
-skald spk-train --augment --out <data root>/runs/speaker_aug   # with augmentation
+skald spk-train --no-augment --out <data root>/runs/speaker_noaug   # without augmentation
 ```
 
-Running the same command again continues from the checkpoint; `--fresh` starts over. Options are not stored in the checkpoint, so every session of a run needs the same ones (`--augment` in particular). `--data` replaces the training caches with a comma-separated list of cache folders.
+Running the same command again continues from the checkpoint; `--fresh` starts over. Options are not stored in the checkpoint, so every session of a run needs the same ones (`--no-augment` in particular). `--data` replaces the training caches with a comma-separated list of cache folders.
 
 **Batches**
 - Each step draws 64 different speakers and 10 different utterances of each, as Real-Time-Voice-Cloning does.
@@ -80,7 +80,7 @@ Running the same command again continues from the checkpoint; `--fresh` starts o
 - Only speakers with at least 10 utterances of at least 160 frames take part, and only those utterances.
 - The draws come from the seed and the step, so a resumed run repeats the uninterrupted one.
 
-**Augmentation** (`--augment`, `AUGMENT_DEFAULT`, `augment.odin`). Without it, the encoder learns LibriTTS-R's 1,068 speakers by heart: the training loss keeps falling while the dev-clean EER is lowest at step 10,000 and rises after. With it, half of the windows are changed, each by a random non-empty combination of:
+**Augmentation** (on by default, `--no-augment` turns it off; `AUGMENT_DEFAULT`, `augment.odin`). Without it, the encoder learns LibriTTS-R's 1,068 speakers by heart: the training loss keeps falling while the dev-clean EER is lowest at step 10,000 and rises after. With it, half of the windows are changed, each by a random non-empty combination of:
 - **Reverberation:** RT60 0.2–0.8 s, direct-to-reverberant ratio −3 to 10 dB. Each band's power gets an exponentially decaying tail; up to 50 frames before the window supply the tail of its first frames.
 - **Noise:** coloured Gaussian noise (power ∝ 1/f^β, β from 0 to 2) at 5–30 dB SNR, added in power. The noise mels are made once, when training starts: 8,192 frames for each of 5 values of β, as the STFT of windowed white noise would give them (complex Gaussian bins convolved with the Hann window's spectrum). A window takes a random stretch of one of them.
 - **Channel EQ:** a smooth gain curve over the bands, a tilt of up to ±6 dB and three cosines of up to ±2 dB.
@@ -125,9 +125,54 @@ The cache holds log-mels, not audio, so all of this is done on the mel bands, ig
 skald spk-similarity enrolment.wav test1.wav test2.wav   # cosine of the first file's embedding to each other's
 skald spk-eval                                           # equal error rates on dev-clean and test-clean
 skald spk-eval --embeddings emb.tsv dev-clean            # also writes every utterance's embedding
+skald spk-eval --enrol 60 --group 3                      # also verification against enrolments
+python tools/speaker_tsne.py emb.tsv plot.png --corpus dev-clean   # t-SNE plot of the embeddings
 ```
 
+Both commands use `<data root>/runs/speaker/encoder_best.bin` unless `--model` names another encoder.
+
 `spk-eval` reports, for each held-out cache, the equal error rate over all trials and over cross-session trials, with the threshold there, and the mean cosine of same-speaker and different-speaker pairs.
+
+With `--enrol K`, it also verifies speakers the way a consent check does (`enrolment_scores`). Each speaker's first K utterances, averaged, are its enrolment, standing in for the recordings a voice is cloned from. Its other utterances, averaged in groups of `--group G`, are test samples, like a consent clip. Every test sample is scored against every speaker's enrolment. Besides the equal error rate, it reports the share of true speakers rejected when at most 1% or 0.1% of other speakers are accepted (`miss_rate_at`).
+
+## Results
+
+The encoder in `runs/speaker` was trained with augmentation for 16,717 steps (two 4-hour sessions); `encoder_best.bin` is from step 15,000. Training loss and validation EER, on 16 utterances per dev-clean speaker:
+
+| Step | Loss | val_eer | Without augmentation (`runs/speaker_noaug`): loss | val_eer |
+|---|---|---|---|---|
+| 5,000 | 1.23 | 10.5% | 0.74 | 11.1% |
+| 10,000 | 0.98 | 10.8% | 0.54 | 9.6% |
+| 15,000 | 0.84 | 10.4% | 0.43 | 9.8% |
+| 25,000 | | | 0.27 | 10.3% |
+
+Both runs level off at about 10% after 5,000–10,000 steps. Augmentation keeps the training loss high but does not lower the validation EER. The limit seems to be LibriTTS-R's 1,068 speakers.
+
+On all utterances of the held-out sets, `spk-eval` gives:
+
+| | Augmented, step 15,000 | Without augmentation, step 25,000 |
+|---|---|---|
+| dev-clean (40 speakers, 5,736 utterances): EER | 12.2% | 11.8% |
+| dev-clean, across sessions | 13.8% | 13.3% |
+| **test-clean** (39 speakers, 4,837 utterances): EER | **13.6%** | 14.8% |
+| test-clean, across sessions | **15.2%** | 17.1% |
+
+dev-clean chose the checkpoints, so test-clean is the fair comparison, and there the augmented encoder is better. Neither reaches the 5% that SPEC S8 asked for.
+
+Enrolment of 60 utterances (about 5.6 minutes), test-clean:
+
+| Test sample | EER | Rejected at 1% false acceptance | Rejected at 0.1% |
+|---|---|---|---|
+| 1 utterance (about 6 s) | 8.8% | 32% | 57% |
+| 3 utterances (about 17 s) | 6.1% | 18% | 40% |
+
+Averaging helps a great deal. As a consent check, the encoder can hold false acceptance at 1% if about one genuine clip in five has to be recorded again.
+
+![t-SNE of test-clean embeddings](speaker_tsne.png)
+
+20 test-clean speakers, one colour each and one marker per chapter. Most speakers form one cluster. Some (4446, 7127, 8463, 8555) form one per recording session, which is where cross-session trials lose.
+
+**Speed** on the RTX 3060 Laptop GPU (Vulkan): a training step takes 1.6–1.7 s, so 15,000 steps take about 7 hours. `spk-eval` of dev-clean and test-clean (10,573 utterances, 28 million trials) takes about a minute. On the CPU (Ryzen 7 6800H), embedding 198 dev-clean utterances, about 18 minutes of speech, takes 13 s, start-up included.
 
 ## Files
 
@@ -147,3 +192,4 @@ skald spk-eval --embeddings emb.tsv dev-clean            # also writes every utt
 | Noise mixing at 10 dB SNR | the log-mel of the utterance plus white noise | 0.65 dB (clean: 16.8 dB) |
 | Reverberation (RT60 0.5 s, DRR 3 dB) | the utterance convolved with a synthetic room response (direct sound and an exponentially decaying Gaussian tail) | 1.9 dB (clean: 7.7 dB) |
 | Augmented batches | the batch without augmentation | the unaugmented windows identical; reproducible from the seeds |
+| Enrolment scores and the miss rate at a false-acceptance rate | hand-computed values (averaged embeddings of 2/√5 and 1/√5 cosine, small score lists) | equal |

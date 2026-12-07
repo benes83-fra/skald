@@ -330,6 +330,29 @@ Differences from the plan, and findings:
 Validation: GE2E loss vs a reference implementation with copied weights.
 Accept: equal error rate on held-out speakers reported and below 5 %; embeddings of the same speaker across sessions are closer than across speakers (t-SNE plot in docs).
 
+**Done** (2026-12-07). The guide is `docs/speaker_guide.md`.
+
+`skald/speaker` is the Real-Time-Voice-Cloning encoder (3 LSTM layers of 256, 1.4 M parameters) on GE2E's 40-band log-mel at 16 kHz, trained with the GE2E softmax loss on 64 speakers × 10 utterances. The commands are `spk-prepare` (feature caches), `spk-train` (sessions with `--hours`, resumed from checkpoints), `spk-eval` and `spk-similarity`. The encoder is `<data root>/runs/speaker/encoder_best.bin` (step 15,000).
+
+Validation:
+- The encoder, the GE2E loss and the training step at a tiny size match a PyTorch copy: embeddings within 6e-16, every gradient within 2e-14, 5 Adam steps within 2e-15. On the GPU they match to float32 precision.
+- The features match librosa within 1e-10, and the equal error rate matches sklearn's ROC.
+- The mel-domain augmentation is compared with the same processing done on audio (table in the guide).
+- Restarts: a run resumed from a checkpoint gives identical parameters.
+
+Results on held-out speakers:
+- **test-clean:** EER 13.6%, and 15.2% across recording sessions.
+- **dev-clean:** EER 12.2%.
+- **Against an enrolment of 60 utterances, as the consent check will compare:** EER 6.1% for a 17-s test sample. At 1% false acceptance, 18% of genuine samples are rejected.
+- **t-SNE plot:** most speakers form one cluster. Some split into one cluster per session.
+
+Differences from the plan, and findings:
+- **The 5% EER target is not met; accepted by the project owner.** Every training run levelled off at about 10% validation EER after 5,000–10,000 steps, so the limit seems to be the 1,068 LibriTTS-R speakers. skald's main path is cloning by adaptation (S10), where fine-tuning on the target speaker does most of the work. The encoder mostly limits zero-shot (S9), which the plan already treats as the lower-quality bonus.
+- **Common Voice English was tried and dropped:** 22,587 speakers, 477 h, with `tools/cv_subset.py`. With uniform batches (95% Common Voice speakers), dev-clean EER rose to about 18–20%; with half of each batch from Common Voice it was 13.8% at step 15,000. LibriTTS-R alone gave 9.8%. Each Common Voice speaker is a single recording session, so the encoder learns microphone and room.
+- **Augmentation instead:** reverberation, coloured noise and channel EQ on half of the windows, done on the cached log-mels. It ended the overfitting (the training loss stays high) but not the plateau. It was kept because the encoder is better on test-clean (13.6% against 14.8% without it) and has seen varied channels, which suits users' own recordings.
+- **test-clean is held out entirely:** dev-clean validates and chooses checkpoints.
+- **More speakers recorded across several sessions are the way to improve the encoder later**, for example from Multilingual LibriSpeech English, which shares LibriTTS-R's speaker IDs. Changing the encoder means retraining or fine-tuning the S9 model.
+
 **S9. Multi-speaker acoustic model (L) → milestone M3: zero-shot**
 Acoustic model conditioned on the speaker embedding (added to the encoder output and through conditional layer norm in the decoder, AdaSpeech style). Train on the LibriTTS-R subset fixed in S5.
 Accept: zero-shot from a 10-s clip of an unseen speaker: speaker cosine similarity (S8 encoder and, at dev time, an independent ECAPA model) reported against the ground-truth similarity ceiling; intelligibility holds (dev-time Whisper WER reported, never a runtime dependency).

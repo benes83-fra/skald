@@ -153,3 +153,75 @@ pair_scores :: proc(emb: [][]f64, speakers: []int, chapters: []string, cross_ses
 	}
 	return
 }
+
+// Verification against enrolment data, as a consent check does it: each
+// speaker's first `enrol` utterances (in the given order) are averaged into
+// its enrolment embedding, and its remaining utterances, in consecutive
+// groups of `group` averaged, are its test samples (a group left over at the
+// end is dropped). Every test sample is scored (cosine) against every
+// enrolment: a target trial against its own speaker's, a non-target trial
+// against the others'. Speakers with fewer than enrol + group utterances
+// take no part. `emb` rows are of unit length; averages are normalised.
+enrolment_scores :: proc(emb: [][]f64, speakers: []int, enrol, group: int) -> (p: Pair_Scores) {
+	p.same = make([dynamic]f64)
+	p.other = make([dynamic]f64)
+	if len(emb) == 0 || enrol < 1 || group < 1 {return}
+	D := len(emb[0])
+	n_spk := 0
+	for s in speakers {n_spk = max(n_spk, s + 1)}
+	by := make([][dynamic]int, n_spk, context.temp_allocator)
+	for s, i in speakers {
+		if by[s] == nil {by[s] = make([dynamic]int, context.temp_allocator)}
+		append(&by[s], i)
+	}
+	mean :: proc(emb: [][]f64, rows: []int, D: int) -> []f64 {
+		m := make([]f64, D, context.temp_allocator)
+		for i in rows {for v, k in emb[i] {m[k] += v}}
+		n := 0.0
+		for v in m {n += v * v}
+		n = math.sqrt(n)
+		if n > 0 {for &v in m {v /= n}}
+		return m
+	}
+	enrolments := make([dynamic][]f64, context.temp_allocator)
+	owners := make([dynamic]int, context.temp_allocator)
+	Test :: struct {
+		e:       []f64,
+		speaker: int,
+	}
+	tests := make([dynamic]Test, context.temp_allocator)
+	for rows, s in by {
+		if len(rows) < enrol + group {continue}
+		append(&enrolments, mean(emb, rows[:enrol], D))
+		append(&owners, s)
+		for g := enrol; g + group <= len(rows); g += group {
+			append(&tests, Test{mean(emb, rows[g:g + group], D), s})
+		}
+	}
+	for t in tests {
+		for e, j in enrolments {
+			c := 0.0
+			for v, k in t.e {c += v * e[k]}
+			if owners[j] == t.speaker {append(&p.same, c)} else {append(&p.other, c)}
+		}
+	}
+	return
+}
+
+// The miss rate at a false-acceptance rate of at most `far`: trials are
+// accepted above the threshold, the lowest non-target score that lets at
+// most floor(far · non-targets) non-target trials through. Returns the
+// fraction of target trials at or below it, and the threshold.
+miss_rate_at :: proc(same, other: []f64, far: f64) -> (miss, threshold: f64) {
+	if len(same) == 0 || len(other) == 0 {
+		return -1, 0
+	}
+	sorted := make([]f64, len(other), context.temp_allocator)
+	copy(sorted, other)
+	slice.sort_by(sorted, proc(a, b: f64) -> bool {return a > b})
+	k := min(int(math.floor(far * f64(len(other)))), len(other) - 1)
+	threshold = sorted[k]
+	n := 0
+	for v in same {n += v <= threshold ? 1 : 0}
+	return f64(n) / f64(len(same)), threshold
+}

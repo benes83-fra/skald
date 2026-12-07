@@ -106,20 +106,23 @@ commands:
       --speakers N     speakers per batch, 10 utterances each (default 64)
       --hours H        stop after H hours with a checkpoint (one session)
       --fresh          start over even if DIR has a checkpoint
-      --augment        add reverberation, noise and channel EQ to half of the
-                       training windows (pass it on every session)
+      --no-augment     train without reverberation, noise and channel EQ on
+                       half of the windows (pass it on every session)
       --cpu            train on the CPU even if a GPU is available
   spk-eval [options] [CACHE...]      equal error rates of the speaker encoder on
                                      held-out caches (default dev-clean and
                                      test-clean; a name or a folder)
-      --model FILE     encoder (default <data root>/runs/speaker/encoder.bin)
+      --model FILE     encoder (default <data root>/runs/speaker/encoder_best.bin)
       --per-speaker N  at most N utterances of each speaker (default all)
       --embeddings F   write every utterance's embedding to F (TSV)
+      --enrol K        also verify against enrolments: each speaker's first K
+                       utterances averaged, tested with its other utterances
+      --group G        ... averaged in groups of G (default 1)
       --cpu            run on the CPU
   spk-similarity [options] FILE FILE...
                                      cosine similarity of the first file's
                                      speaker embedding to the others'
-      --model FILE     encoder (default <data root>/runs/speaker/encoder.bin)
+      --model FILE     encoder (default <data root>/runs/speaker/encoder_best.bin)
       --cpu            run on the CPU
   --version                          print the version
   --help                             print this help

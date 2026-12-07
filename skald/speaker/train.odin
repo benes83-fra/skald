@@ -25,8 +25,8 @@ Train_Config :: struct {
 }
 
 // Real-Time-Voice-Cloning's batches (64 speakers × 10 utterances, Adam 1e-4)
-// for at most 300,000 steps; validation every 5,000 steps on up to 16
-// utterances of each held-out speaker.
+// for at most 300,000 steps, with augmentation; validation every 5,000 steps
+// on up to 16 utterances of each held-out speaker.
 SPEAKER_TRAIN_DEFAULT :: Train_Config {
 	steps            = 300_000,
 	speakers         = 64,
@@ -36,6 +36,7 @@ SPEAKER_TRAIN_DEFAULT :: Train_Config {
 	checkpoint_every = 1000,
 	eval_every       = 5000,
 	eval_utterances  = 16,
+	augment          = AUGMENT_DEFAULT,
 	seed             = 1,
 }
 
