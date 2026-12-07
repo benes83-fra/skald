@@ -100,15 +100,14 @@ commands:
                                      the run folder is resumed
       --data DIR,...   training caches (default prepared/speaker/train-clean-100
                        and train-clean-360 under the data root)
-      --mix DIR,...    further training caches that supply a fixed number of
-                       each batch's speakers (pass the same on every session)
-      --mix-speakers K speakers per batch from the --mix caches (default half)
       --val DIR        held-out cache (default prepared/speaker/dev-clean)
       --out DIR        run folder (default <data root>/runs/speaker)
       --steps N        total steps (default 300000)
       --speakers N     speakers per batch, 10 utterances each (default 64)
       --hours H        stop after H hours with a checkpoint (one session)
       --fresh          start over even if DIR has a checkpoint
+      --augment        add reverberation, noise and channel EQ to half of the
+                       training windows (pass it on every session)
       --cpu            train on the CPU even if a GPU is available
   spk-eval [options] [CACHE...]      equal error rates of the speaker encoder on
                                      held-out caches (default dev-clean and

@@ -114,7 +114,7 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	speaker_resume_test()
 	free_all(context.temp_allocator)
-	speaker_mix_test()
+	speaker_augment_test()
 	free_all(context.temp_allocator)
 
 	if failures > 0 {

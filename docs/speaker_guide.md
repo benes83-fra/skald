@@ -67,15 +67,13 @@ From version 27.0 (95 GB compressed, 1.93 million validated clips of 84,779 spea
 ```
 skald spk-train                 # train-clean-100 and train-clean-360, validated on dev-clean, into <data root>/runs/speaker
 skald spk-train --hours 2       # one session: stops after 2 hours with a checkpoint
-skald spk-train --mix <data root>/prepared/speaker/cv-en-27 --out <data root>/runs/speaker_mix
+skald spk-train --data <data root>/prepared/speaker/train-clean-100,<data root>/prepared/speaker/train-clean-360,<data root>/prepared/speaker/cv-en-27
 ```
 
 Running the same command again continues from the checkpoint; `--fresh` starts over.
 
-`--data` replaces the training caches; pass full cache paths. `--mix` adds caches whose speakers fill a fixed part of every batch, `--mix-speakers` of the 64 (default 32); the other speakers come from the `--data` caches. With all caches in `--data`, batches draw uniformly over all speakers, and Common Voice's 22,587 speakers would fill 95% of each batch. Each of them recorded in one session, so telling them apart can rest on the microphone and room, which does not carry over to LibriTTS-R. A run's options are not stored in its checkpoint, so every session of a run needs the same `--data`, `--mix` and `--mix-speakers`.
-
 **Batches**
-- Each step draws 64 different speakers and 10 different utterances of each, as Real-Time-Voice-Cloning does (with `--mix`, 32 from the `--data` caches and 32 from the `--mix` caches).
+- Each step draws 64 different speakers and 10 different utterances of each, as Real-Time-Voice-Cloning does.
 - Each utterance gives one random 160-frame window.
 - Only speakers with at least 10 utterances of at least 160 frames take part, and only those utterances.
 - The draws come from the seed and the step, so a resumed run repeats the uninterrupted one.
