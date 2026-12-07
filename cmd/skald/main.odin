@@ -100,6 +100,9 @@ commands:
                                      the run folder is resumed
       --data DIR,...   training caches (default prepared/speaker/train-clean-100
                        and train-clean-360 under the data root)
+      --mix DIR,...    further training caches that supply a fixed number of
+                       each batch's speakers (pass the same on every session)
+      --mix-speakers K speakers per batch from the --mix caches (default half)
       --val DIR        held-out cache (default prepared/speaker/dev-clean)
       --out DIR        run folder (default <data root>/runs/speaker)
       --steps N        total steps (default 300000)

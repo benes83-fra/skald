@@ -18,6 +18,7 @@ Train_Config :: struct {
 	checkpoint_every: int,
 	eval_every:       int,
 	eval_utterances:  int, // per held-out speaker at each validation (0: all)
+	mix_speakers:     int, // of the N, drawn from the pool's mix group (0: uniform over all)
 	max_seconds:      f64, // > 0: stop (with a checkpoint) after this long
 	stop_step:        int, // > 0: stop (with a checkpoint) at this step
 	seed:             u64,
@@ -42,10 +43,13 @@ SPEAKER_LOG_COLUMNS := []string{"step", "loss", "grad_norm", "sim_w", "sim_b", "
 
 // The training speakers of one or more feature caches: every speaker with at
 // least `utterances` utterances of at least one window, and those
-// utterances.
+// utterances. The speakers of the caches from `mix_from` on form the mix
+// group, speakers[mix_start:], from which a training batch can draw a fixed
+// number of its speakers (Train_Config.mix_speakers).
 Speaker_Pool :: struct {
-	caches:   []^Cache,
-	speakers: [dynamic]Pool_Speaker,
+	caches:    []^Cache,
+	speakers:  [dynamic]Pool_Speaker,
+	mix_start: int, // len(speakers) without a mix group
 }
 
 Pool_Speaker :: struct {
@@ -53,10 +57,12 @@ Pool_Speaker :: struct {
 	utterances: [dynamic]int, // indices into the cache's utterances
 }
 
-speaker_pool_make :: proc(caches: []^Cache, frames, utterances: int) -> (p: Speaker_Pool) {
+speaker_pool_make :: proc(caches: []^Cache, frames, utterances: int, mix_from := -1) -> (p: Speaker_Pool) {
 	p.caches = caches
 	p.speakers = make([dynamic]Pool_Speaker)
+	p.mix_start = -1
 	for c, ci in caches {
+		if ci == mix_from {p.mix_start = len(p.speakers)}
 		for us in c.by_speaker {
 			s := Pool_Speaker {
 				cache      = ci,
@@ -72,6 +78,7 @@ speaker_pool_make :: proc(caches: []^Cache, frames, utterances: int) -> (p: Spea
 			}
 		}
 	}
+	if p.mix_start < 0 {p.mix_start = len(p.speakers)}
 	return
 }
 
@@ -81,12 +88,29 @@ speaker_pool_destroy :: proc(p: ^Speaker_Pool) {
 	p^ = {}
 }
 
+// The N distinct speakers of one training step (indices into p.speakers),
+// drawn from `r`: uniformly over the pool, or with mix > 0, N - mix of the
+// speakers before p.mix_start and mix of the mix group. False if a group has
+// too few speakers.
+batch_speakers :: proc(p: ^Speaker_Pool, N, mix: int, r: ^data.Split_Mix) -> (picks: []int, ok: bool) {
+	if mix <= 0 {
+		if len(p.speakers) < N {return nil, false}
+		return partial_shuffle(r, len(p.speakers), N), true
+	}
+	n_mix := len(p.speakers) - p.mix_start
+	if mix > N || p.mix_start < N - mix || n_mix < mix {return nil, false}
+	picks = make([]int, N, context.temp_allocator)
+	copy(picks, partial_shuffle(r, p.mix_start, N - mix))
+	for v, i in partial_shuffle(r, n_mix, mix) {picks[N - mix + i] = p.mix_start + v}
+	return picks, true
+}
+
 // The windows of one training step, [N·M, frames, n_mels] (speaker-major):
-// N distinct speakers, M distinct utterances of each, a random window of
-// each, all drawn from `r`.
-batch_load :: proc(p: ^Speaker_Pool, cfg: Encoder_Config, N, M: int, r: ^data.Split_Mix, on_device: bool) -> (x: ^t.Tensor, ok: bool) {
+// the N speakers of batch_speakers, M distinct utterances of each, a random
+// window of each, all drawn from `r`.
+batch_load :: proc(p: ^Speaker_Pool, cfg: Encoder_Config, N, M, mix: int, r: ^data.Split_Mix, on_device: bool) -> (x: ^t.Tensor, ok: bool) {
 	T, F := cfg.frames, cfg.n_mels
-	picks := partial_shuffle(r, len(p.speakers), N)
+	picks := batch_speakers(p, N, mix, r) or_return
 	buf := make([]f32, N * M * T * F, context.temp_allocator)
 	for si, i in picks {
 		s := p.speakers[si]
@@ -192,7 +216,11 @@ Train_Result :: struct {
 // encoder_best.bin when a validation has the lowest equal error rate so far
 // (a resumed run compares with the encoder_best.bin it finds).
 speaker_train :: proc(e: ^Encoder, opt: ^nn.Adam, pool: ^Speaker_Pool, val: ^Validation_Set, cfg: Train_Config, log: ^train.Run_Log, run_dir: string, start_step := 0) -> (result: Train_Result, ok: bool) {
-	if len(pool.speakers) < cfg.speakers || cfg.utterances < 2 {
+	if cfg.utterances < 2 {
+		return {}, false
+	}
+	probe := data.Split_Mix{}
+	if _, pok := batch_speakers(pool, cfg.speakers, cfg.mix_speakers, &probe); !pok {
 		return {}, false
 	}
 	ckpt := train.run_file(run_dir, "checkpoint.bin", context.temp_allocator)
@@ -219,7 +247,7 @@ speaker_train :: proc(e: ^Encoder, opt: ^nn.Adam, pool: ^Speaker_Pool, val: ^Val
 	for step < cfg.steps {
 		context.temp_allocator = virtual.arena_allocator(&scratch)
 		r := data.Split_Mix{cfg.seed * 7919 + u64(step) + 1}
-		x, bok := batch_load(pool, e.cfg, cfg.speakers, cfg.utterances, &r, on_device)
+		x, bok := batch_load(pool, e.cfg, cfg.speakers, cfg.utterances, cfg.mix_speakers, &r, on_device)
 		if !bok {
 			return result, false
 		}

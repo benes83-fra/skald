@@ -1,6 +1,7 @@
 package main
 
 import nn "../wotan/wotan/nn"
+import data "../skald/data"
 import audio "../skald/audio"
 import speaker "../skald/speaker"
 import train "../skald/train"
@@ -256,4 +257,92 @@ speaker_resume_test :: proc() {
 	best_resumed, rok := speaker.encoder_file_info(filepath.join({half_dir, "encoder_best.bin"}, context.temp_allocator) or_else "")
 	check(rok && best_resumed.step == best.step && best_resumed.val_eer == best.val_eer, "encoder_best.bin of the resumed run: step %d, val_eer %v (uninterrupted: step %d, %v)", best_resumed.step, best_resumed.val_eer, best.step, best.val_eer)
 	fmt.printfln("    %d speakers in the pool, 6 steps with a checkpoint at step 3: resumed run identical (%d of %d values differ), encoder_best.bin step %d (EER %.3f) in both", len(pool.speakers), differ, len(full), best.step, best.val_eer)
+}
+
+// Batches with a mix group: the generated corpus's cache opened twice, the
+// second as the mix group (3 + 3 speakers). Every batch of 4 speakers with 2
+// from the mix group has 2 distinct speakers of each group, both groups'
+// speakers all occur over 200 batches, and too small a group is refused,
+// also by speaker_train, which trains 2 steps with the mix.
+speaker_mix_test :: proc() {
+	fmt.println("speaker_mix_test: training batches draw a fixed number of speakers from the mix caches")
+	tmp, terr := os.make_directory_temp("", "skald_speaker_test_*", context.allocator)
+	if terr != nil {
+		check(false, "cannot create a temporary folder")
+		return
+	}
+	defer {
+		os.remove_all(tmp)
+		delete(tmp)
+	}
+	src := filepath.join({tmp, "src"}, context.temp_allocator) or_else ""
+	cache_dir := filepath.join({tmp, "cache"}, context.temp_allocator) or_else ""
+	if !write_speaker_corpus(src) {
+		check(false, "cannot write the generated corpus")
+		return
+	}
+	cfg := common.SPEAKER_TINY
+	if _, ok := speaker.cache_build(src, cache_dir, cfg, threads = 2); !ok {
+		check(false, "cache_build failed")
+		return
+	}
+	c, cok := speaker.cache_open(cache_dir)
+	if !cok {
+		check(false, "cache_open failed")
+		return
+	}
+	defer speaker.cache_close(&c)
+	caches := []^speaker.Cache{&c, &c}
+	pool := speaker.speaker_pool_make(caches, cfg.frames, 2, mix_from = 1)
+	defer speaker.speaker_pool_destroy(&pool)
+	check(len(pool.speakers) == 6 && pool.mix_start == 3, "pool: %d speakers, mix group from %d", len(pool.speakers), pool.mix_start)
+	if len(pool.speakers) != 6 || pool.mix_start != 3 {return}
+
+	seen: [6]int
+	bad := 0
+	for seed in 0 ..< 200 {
+		r := data.Split_Mix{u64(seed)}
+		picks, ok := speaker.batch_speakers(&pool, 4, 2, &r)
+		if !ok || len(picks) != 4 {
+			bad += 1
+			continue
+		}
+		good := picks[0] < 3 && picks[1] < 3 && picks[0] != picks[1] && picks[2] >= 3 && picks[3] >= 3 && picks[2] != picks[3]
+		if !good {bad += 1}
+		for p in picks {seen[p] += 1}
+	}
+	check(bad == 0, "%d of 200 batches without 2 distinct speakers of each group", bad)
+	check(slice.all_of_proc(seen[:], proc(n: int) -> bool {return n > 0}), "speakers drawn over 200 batches: %v", seen)
+	r := data.Split_Mix{}
+	_, ok_big_mix := speaker.batch_speakers(&pool, 4, 4, &r)
+	_, ok_big_rest := speaker.batch_speakers(&pool, 5, 1, &r)
+	_, ok_uniform := speaker.batch_speakers(&pool, 6, 0, &r)
+	check(!ok_big_mix && !ok_big_rest && ok_uniform, "4 of 3 mix speakers accepted %v, 4 of 3 other speakers accepted %v, 6 of 6 uniform accepted %v", ok_big_mix, ok_big_rest, ok_uniform)
+
+	val, vok := speaker.validation_set_make(&c, 2)
+	check(vok, "validation_set_make failed")
+	defer speaker.validation_set_free(&val)
+	tcfg := speaker.SPEAKER_TRAIN_DEFAULT
+	tcfg.steps = 2
+	tcfg.speakers = 4
+	tcfg.mix_speakers = 2
+	tcfg.utterances = 2
+	tcfg.eval_every = 2
+	tcfg.log_every = 1000
+	rand.reset(tcfg.seed)
+	e := speaker.encoder_new(cfg)
+	opt := speaker.encoder_optimizer(&e, tcfg.learning_rate)
+	defer speaker.encoder_free(&e)
+	defer nn.adam_free(&opt)
+	dir := filepath.join({tmp, "run"}, context.temp_allocator) or_else ""
+	log, _ := train.run_log_open(dir, speaker.SPEAKER_LOG_COLUMNS, quiet = true)
+	defer train.run_log_close(&log)
+	res, ok := speaker.speaker_train(&e, &opt, &pool, &val, tcfg, &log, dir, 0)
+	check(ok && res.step == 2, "speaker_train with 2 of 4 speakers from the mix group: ok %v, step %d", ok, res.step)
+	too_many := tcfg
+	too_many.speakers = 5
+	too_many.mix_speakers = 1
+	_, tok := speaker.speaker_train(&e, &opt, &pool, &val, too_many, &log, dir, 0)
+	check(!tok, "speaker_train accepted a batch of 5 with 1 mix speaker (4 of the 3 other speakers)")
+	fmt.printfln("    200 batches of 2 + 2 speakers: %d wrong, draws per speaker %v; oversized groups refused; 2 training steps with the mix", bad, seen)
 }

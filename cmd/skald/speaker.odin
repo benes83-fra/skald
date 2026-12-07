@@ -117,12 +117,20 @@ cmd_spk_train :: proc(args: []string) -> int {
 	val_dir := speaker_cache_dir("dev-clean")
 	dir := train.run_file(root, "runs/speaker", context.temp_allocator)
 	cfg := speaker.SPEAKER_TRAIN_DEFAULT
+	mix_dirs: []string
+	mix_speakers := -1
 	fresh, cpu_only := false, false
 	for i := 0; i < len(args); i += 1 {
 		value := i + 1 < len(args) ? args[i + 1] : ""
 		switch args[i] {
 		case "--data":
 			data_dirs = strings.split(value, ",", context.temp_allocator)
+			i += 1
+		case "--mix":
+			mix_dirs = strings.split(value, ",", context.temp_allocator)
+			i += 1
+		case "--mix-speakers":
+			mix_speakers, _ = strconv.parse_int(value)
 			i += 1
 		case "--val":
 			val_dir = value
@@ -153,7 +161,20 @@ cmd_spk_train :: proc(args: []string) -> int {
 		fmt.eprintln("skald spk-train: --steps must be positive and --speakers at least 2")
 		return 2
 	}
-	caches, cok := open_caches(data_dirs, "spk-train")
+	if len(mix_dirs) > 0 {
+		cfg.mix_speakers = mix_speakers < 0 ? cfg.speakers / 2 : mix_speakers
+		if cfg.mix_speakers < 1 || cfg.mix_speakers >= cfg.speakers {
+			fmt.eprintln("skald spk-train: --mix-speakers must be at least 1 and below --speakers")
+			return 2
+		}
+	} else if mix_speakers >= 0 {
+		fmt.eprintln("skald spk-train: --mix-speakers needs --mix")
+		return 2
+	}
+	all_dirs := make([dynamic]string, context.temp_allocator)
+	append(&all_dirs, ..data_dirs)
+	append(&all_dirs, ..mix_dirs)
+	caches, cok := open_caches(all_dirs[:], "spk-train")
 	if !cok {return 1}
 	defer close_caches(&caches)
 	val_cache: speaker.Cache
@@ -204,8 +225,11 @@ cmd_spk_train :: proc(args: []string) -> int {
 	if on_gpu {
 		speaker.encoder_to_device(&e)
 	}
-	pool := speaker.speaker_pool_make(caches[:], e.cfg.frames, cfg.utterances)
+	pool := speaker.speaker_pool_make(caches[:], e.cfg.frames, cfg.utterances, len(mix_dirs) > 0 ? len(data_dirs) : -1)
 	defer speaker.speaker_pool_destroy(&pool)
+	if len(mix_dirs) > 0 {
+		fmt.printfln("batches: %d of %d speakers from the mix caches (%d speakers), the rest from the --data caches (%d speakers)", cfg.mix_speakers, cfg.speakers, len(pool.speakers) - pool.mix_start, pool.mix_start)
+	}
 	val, valok := speaker.validation_set_make(&val_cache, cfg.eval_utterances)
 	if !valok {
 		fmt.eprintfln("skald spk-train: cannot read the held-out features in %s", val_dir)
@@ -238,7 +262,7 @@ cmd_spk_train :: proc(args: []string) -> int {
 	defer train.run_log_close(&log)
 	r, rok := speaker.speaker_train(&e, &opt, &pool, &val, cfg, &log, dir, start)
 	if !rok {
-		fmt.eprintln("skald spk-train: training failed (too few speakers, reading features or writing a checkpoint)")
+		fmt.eprintln("skald spk-train: training failed (too few speakers in the --data or --mix caches, reading features or writing a checkpoint)")
 		return 1
 	}
 	if r.stopped {
