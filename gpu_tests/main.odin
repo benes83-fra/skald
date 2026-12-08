@@ -63,6 +63,7 @@ main :: proc() {
 	gpu_g2p_parity_test()
 	free_all(context.temp_allocator)
 	gpu_acoustic_parity_test()
+	gpu_acoustic_speaker_parity_test()
 	free_all(context.temp_allocator)
 	gpu_determinism_test()
 	free_all(context.temp_allocator)
@@ -135,8 +136,20 @@ gpu_g2p_parity_test :: proc() {
 // 20 training losses, and no op on the CPU fallback.
 gpu_acoustic_parity_test :: proc() {
 	fmt.println("gpu_acoustic_parity_test: acoustic model on the GPU against PyTorch")
+	gpu_acoustic_parity_check(false, common.REF_ACOUSTIC_DURATIONS[:], common.REF_ACOUSTIC_LOSSES[:], common.REF_ACOUSTIC_GRADS[:], common.REF_ACOUSTIC_TRAIN[:])
+}
+
+// The same for the multi-speaker model (speaker projection and conditional
+// layer norms).
+gpu_acoustic_speaker_parity_test :: proc() {
+	fmt.println("gpu_acoustic_speaker_parity_test: multi-speaker acoustic model on the GPU against PyTorch")
+	gpu_acoustic_parity_check(true, common.REF_ACOUSTIC_SPK_DURATIONS[:], common.REF_ACOUSTIC_SPK_LOSSES[:], common.REF_ACOUSTIC_SPK_GRADS[:], common.REF_ACOUSTIC_SPK_TRAIN[:])
+}
+
+@(private = "file")
+gpu_acoustic_parity_check :: proc(speakers: bool, ref_dur: []int, ref_losses, ref_grads, ref_train: []f64) {
 	gpu.reset_stats()
-	m := common.acoustic_parity_model()
+	m := common.acoustic_parity_model(speakers)
 	defer acoustic.acoustic_model_free(&m)
 	r := common.acoustic_parity_run(&m, true, proc(ps: []^t.Tensor) {gpu.to_device(ps)})
 	defer delete(r.durations)
@@ -144,22 +157,22 @@ gpu_acoustic_parity_test :: proc() {
 	st := gpu.stats()
 	fallbacks := 0
 	for op in t.Op {fallbacks += st.forward_fallbacks[op] + st.backward_fallbacks[op]}
-	same_dur := len(r.durations) == len(common.REF_ACOUSTIC_DURATIONS)
-	for d, i in r.durations {same_dur &&= d == common.REF_ACOUSTIC_DURATIONS[i]}
+	same_dur := len(r.durations) == len(ref_dur)
+	for d, i in r.durations {same_dur &&= d == ref_dur[i]}
 	dl := 0.0
-	for v, i in r.losses {dl = max(dl, abs(v - common.REF_ACOUSTIC_LOSSES[i]) / abs(common.REF_ACOUSTIC_LOSSES[i]))}
+	for v, i in r.losses {dl = max(dl, abs(v - ref_losses[i]) / abs(ref_losses[i]))}
 	dg := 0.0
 	for k := 0; k < len(r.grads); k += 2 {
-		ref := common.REF_ACOUSTIC_GRADS[k + 1]
+		ref := ref_grads[k + 1]
 		if ref > 1e-12 {
 			dg = max(dg, abs(math.sqrt(r.grads[k + 1]) - math.sqrt(ref)) / math.sqrt(ref))
 		}
 	}
 	dt := 0.0
 	for v, i in r.train[:20] {
-		dt = max(dt, abs(v - common.REF_ACOUSTIC_TRAIN[i]) / common.REF_ACOUSTIC_TRAIN[i])
+		dt = max(dt, abs(v - ref_train[i]) / ref_train[i])
 	}
-	check(same_dur, "durations %v, torch %v", r.durations, common.REF_ACOUSTIC_DURATIONS)
+	check(same_dur, "durations %v, torch %v", r.durations, ref_dur)
 	check(dl <= 1e-5, "losses differ from torch by %.2e (relative)", dl)
 	check(dg <= 1e-3, "gradient norms differ from torch by %.2e (relative)", dg)
 	check(dt <= 1e-4, "first 20 training losses differ from torch by %.2e (relative)", dt)

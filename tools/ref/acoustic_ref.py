@@ -15,14 +15,22 @@ loss term, the gradient of every parameter (sum and sum of squares), and the
 total losses of 40 Adam steps on that batch. It also checks MAS against a
 brute-force search on random inputs.
 
+With --speakers the model is the multi-speaker one: a speaker embedding of
+SPK_DIM values per utterance, projected and added to the encoder output, and
+conditional layer norms in the decoder (scale and shift from linear layers
+of the embedding). The script then prints the REF_ACOUSTIC_SPK_* values (the
+prior and MAS checks are left out).
+
 Run with plain `python` (torch 2.1.0, scipy) and paste the output into
-tests/acoustic_test.odin:
+tests/common/acoustic_parity.odin:
 
     python tools/ref/acoustic_ref.py
+    python tools/ref/acoustic_ref.py --speakers
 """
 
 import itertools
 import math
+import sys
 
 import numpy as np
 import scipy.stats
@@ -42,6 +50,8 @@ F0_MEAN, F0_STD, E_MEAN, E_STD = 180.0, 40.0, 2.0, 1.5
 PITCH_OUTLIER_STD = 4.0  # voiced frames above F0_MEAN + 4 F0_STD are left out of the pitch targets
 W = dict(mel=1.0, postnet=1.0, duration=1.0, pitch=1.0, energy=1.0, forward_sum=1.0, bin=0.5)
 STEPS = 40
+SPEAKERS = "--speakers" in sys.argv
+SPK_DIM = 3
 
 # the batch: symbol ids and frame counts per utterance
 SYMS = [[8, 20, 1, 31, 45], [12, 1, 60]]
@@ -67,6 +77,9 @@ def param_shapes():
         shapes += conv(cin, cout, PN_K)
     shapes += conv(D, 2 * D, 3) + conv(2 * D, A, 1)
     shapes += conv(M, 2 * M, 3) + conv(2 * M, M, 1) + conv(M, A, 1)
+    if SPEAKERS:
+        shapes += lin(SPK_DIM, D)  # projection added to the encoder output
+        shapes += lin(SPK_DIM, D) * 4 * DEC  # scale1, shift1, scale2, shift2 per decoder block
     return shapes
 
 
@@ -113,11 +126,20 @@ def attention(x, Wq, bq, Wk, bk, Wv, bv, Wo, bo, key_pad):
     return a.transpose(1, 2).reshape(B, S, D) @ Wo + bo
 
 
-def block(x, P, key_pad):
+def block(x, P, key_pad, cond=None):
     Wq, bq, Wk, bk, Wv, bv, Wo, bo, g1, b1, c1w, c1b, c2w, c2b, g2, b2 = P
     h = layer_norm(x + attention(x, Wq, bq, Wk, bk, Wv, bv, Wo, bo, key_pad), g1, b1)
+    if cond is not None:  # conditional layer norm: [B, 1, D] scale and shift
+        h = h * cond[0] + cond[1]
     f = conv(torch.relu(conv(h, c1w, c1b)), c2w, c2b)
-    return layer_norm(h + f, g2, b2)
+    out = layer_norm(h + f, g2, b2)
+    if cond is not None:
+        out = out * cond[2] + cond[3]
+    return out
+
+
+def speaker_embeddings():  # [B, SPK_DIM], one per utterance of the batch
+    return torch.tensor([[0.5 * math.cos(0.9 * j + 1.7 * b) for j in range(SPK_DIM)] for b in range(len(SYMS))])
 
 
 def predictor(x, P):
@@ -222,6 +244,15 @@ def forward(P, data):
     post = [take(2) for _ in range(PN_LAYERS)]
     k1w, k1b, k2w, k2b = take(4)
     q1w, q1b, q2w, q2b, q3w, q3b = take(6)
+    if SPEAKERS:
+        spk = speaker_embeddings()
+        proj_w, proj_b = take(2)
+        conds = []
+        for _ in range(DEC):
+            ws = take(8)
+            conds.append([(spk @ ws[2 * i] + ws[2 * i + 1])[:, None, :] for i in range(4)])
+    else:
+        conds = [None] * DEC
 
     emb = emb_w[ids]
     keys = conv(torch.relu(conv(emb, k1w, k1b)), k2w, k2b)
@@ -270,6 +301,8 @@ def forward(P, data):
     x = emb + positional(S, D)
     for P_ in enc:
         x = block(x, P_, src_mask)
+    if SPEAKERS:
+        x = x + (spk @ proj_w + proj_b)[:, None, :]
     dur_pred = predictor(x, dur_p)
     pitch_pred = predictor(x, pitch_p)
     x = x + conv(pitch_t, *pitch_e)
@@ -281,8 +314,8 @@ def forward(P, data):
         rep = torch.repeat_interleave(x[b], durs[b], dim=0)
         y[b, :rep.shape[0]] = rep[:T]
     y = y + positional(T, D)
-    for P_ in dec:
-        y = block(y, P_, mel_mask)
+    for P_, c in zip(dec, conds):
+        y = block(y, P_, mel_mask, c)
     mel_pred = y @ mel_w + mel_b
     h = mel_pred
     for i, (w, bb) in enumerate(post):
@@ -308,6 +341,9 @@ def fmt(vals):
 
 
 def main():
+    if SPEAKERS:
+        main_speakers()
+        return
     # prior against scipy's beta-binomial
     worst = 0.0
     for T, S in [(12, 5), (7, 3), (40, 9), (5, 5)]:
@@ -352,6 +388,30 @@ def main():
         losses.append(total.item())
         opt.step()
     print(f"REF_ACOUSTIC_TRAIN := [?]f64{fmt(losses)}")
+
+
+def main_speakers():
+    data = batch()
+    P = make_params()
+    total, L, durs = forward(P, data)
+    total.backward()
+    print(f"// multi-speaker: {len(P)} parameters, speaker embeddings {fmt(speaker_embeddings().reshape(-1))}")
+    print(f"REF_ACOUSTIC_SPK_DURATIONS := [?]int{{{', '.join(str(int(v)) for v in durs.reshape(-1))}}}")
+    print(f"REF_ACOUSTIC_SPK_LOSSES := [?]f64{fmt([L[k].item() for k in ['mel', 'postnet', 'duration', 'pitch', 'energy', 'forward_sum', 'bin']] + [total.item()])}")
+    grads = []
+    for p in P:
+        grads += [p.grad.sum().item(), (p.grad ** 2).sum().item()]
+    print(f"REF_ACOUSTIC_SPK_GRADS := [?]f64{fmt(grads)}")
+    P = make_params()
+    opt = torch.optim.Adam(P, lr=0.01)
+    losses = []
+    for _ in range(STEPS):
+        opt.zero_grad()
+        total, _, _ = forward(P, data)
+        total.backward()
+        losses.append(total.item())
+        opt.step()
+    print(f"REF_ACOUSTIC_SPK_TRAIN := [?]f64{fmt(losses)}")
 
 
 if __name__ == "__main__":

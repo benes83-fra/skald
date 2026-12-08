@@ -40,6 +40,12 @@ A FastSpeech 2 (Ren et al. 2021) with the alignment learning of Badlani et al. 2
 
 `acoustic_parameters` lists every parameter tensor in a fixed order: for the optimizer, the device, model files and the PyTorch reference.
 
+**Multi-speaker models** (`speaker_dim` > 0, 256 for the S8 encoder) take a speaker embedding per utterance and add 1.6 million parameters:
+- A linear layer projects the embedding to the model width, and the result is added to the encoder output at every symbol, so the duration, pitch and energy predictors see the speaker.
+- Every layer norm of the decoder is followed by a scale and a shift, each a linear layer of the embedding: AdaSpeech's conditional layer norm (Chen et al. 2021). Adapting to a new voice (S10) can train just these.
+- The projection and shift layers start at 0, and the scale layers at weights 0 and bias 1. A new multi-speaker model therefore computes exactly what the same model without speakers computes. They still learn, because their weight gradients are the embedding times the gradient of their output.
+- The speaker layers come last in `acoustic_parameters`, so the first parameters are those of the single-speaker model.
+
 ## Training
 
 ```
@@ -115,13 +121,48 @@ skald say --model <data root>/runs/acoustic/pitch_fit/acoustic.bin "Some text." 
 
 `acoustic_fit_pitch` is the library form of the command.
 
+## Multi-speaker training and zero-shot
+
+A dataset becomes multi-speaker training data once it has speaker embeddings: `speaker_embeddings.bin` in its folder, one S8 embedding per utterance. `tts-train` then builds a multi-speaker model; without the file it trains a single-speaker one, as on LJSpeech.
+
+```
+skald prepare libritts-r train-clean-100 train-clean-360    # one store: <data root>/prepared/libritts-r-train-clean-100+train-clean-360
+skald spk-embed <data root>/prepared/libritts-r-train-clean-100+train-clean-360
+skald tts-train --data <data root>/prepared/libritts-r-train-clean-100+train-clean-360 --out <data root>/runs/acoustic_multi --init <data root>/runs/acoustic/pitch_fit/acoustic.bin --hours 2
+```
+
+- `prepare libritts-r` with several subsets makes one store; its audio paths start with the subset's name.
+- `spk-embed` takes each utterance's log-mel from the S8 speaker feature caches (`prepared/speaker/<subset>`, matched by utterance id) and runs the encoder (`--model`, default the S8 result). Utterances that are in no cache are computed from the audio files when `--audio DIR` names the folder the dataset's audio paths are relative to.
+- Each utterance is trained with its own embedding, as in SV2TTS (Jia et al. 2018). Utterances without an embedding are left out.
+- `--init FILE` starts a new run from a trained single-speaker model of the same size (`acoustic_init_from`): all of its weights are copied, and the speaker layers start neutral, so training starts from that model's voice and alignment instead of from scratch. The pitch and energy statistics are recomputed from the new data.
+- Pitch and energy are normalised with the statistics of all speakers together, so the pitch predictor learns each speaker's pitch from the embedding.
+
+**Zero-shot synthesis:** `say --voice FILE` speaks in the voice of a recording. With several files (comma-separated), the voice is the mean of their embeddings scaled to length 1.
+
+```
+skald say --model <data root>/runs/acoustic_multi/acoustic.bin --vocoder <data root>/runs/vocoder/vocoder.bin --voice clip.wav "Some text." -o out.wav
+```
+
+**Zero-shot evaluation:** `tts-zero-shot` scores a multi-speaker model on speakers it has not seen, by default the prepared test-clean set (`skald prepare libritts-r test-clean`). Each speaker's utterances, in id order, are used three ways:
+1. the first ones, up to at least 10 s of audio (`--ref-seconds`), form the reference clip the model is conditioned on;
+2. the next 5 (`--sentences`) are synthesised from their text, vocoded, and compared with their recordings;
+3. the rest form the speaker's enrolment, the mean of their embeddings.
+
+The S8 encoder scores the synthesised and the real sentences alike against every speaker's enrolment. The real sentences give the ceiling. The command reports:
+- the mean cosine to the same speaker and to the other speakers, for synthesis and recordings;
+- the equal error rate of telling the speakers apart from these scores;
+- the cosine of each synthesised sentence to its reference clip;
+- MCD-DTW against the recordings.
+
+Written to the output folder (default `zero_shot` beside the model): the reference clips and the synthesised and real sentences as WAVs, `sentences.tsv` and `summary.txt`.
+
 ## Synthesis
 
 ```
 skald say "Printing, in the only sense with which we are at present concerned." -o out.wav
 ```
 
-`synthesize(&m, symbols, pace)` runs the model on one symbol sequence and returns the log-mel and the predicted durations.
+`synthesize(&m, symbols, pace, speaker)` runs the model on one symbol sequence and returns the log-mel and the predicted durations. A multi-speaker model needs `speaker`, the embedding of the voice.
 - Durations are exp(prediction) − 1, rounded, times `pace` (> 1 speaks slower).
 - It runs on the CPU or the GPU, wherever the parameters are.
 
@@ -140,7 +181,9 @@ Griffin-Lim speech sounds metallic; the neural vocoder of S7 replaces this step.
 - the pitch and energy statistics;
 - the step.
 
-`acoustic_load(path, opt)` rebuilds the model from it. With `opt` it also restores the Adam state, for resuming.
+`acoustic_load(path, opt)` rebuilds the model from it. With `opt` it also restores the Adam state, for resuming. Files of single-speaker models from before `speaker_dim` existed (format version 1) still load.
+
+`speaker_embeddings.bin` (`data.embeddings_write`, `data.embeddings_read`) holds a description line, the utterance ids and one float32 embedding per id.
 
 ## Validation against references
 
@@ -150,6 +193,10 @@ Griffin-Lim speech sounds metallic; the neural vocoder of S7 replaces this step.
 | Monotonic alignment search | a brute-force search over all monotonic paths, on random inputs | identical |
 | The whole model, tiny size, closed-form weights (`tools/ref/acoustic_ref.py`), on the CPU | a hand-written PyTorch copy | every loss term within 5e-16, every gradient within 8e-14, the same durations, 40 Adam steps within 5e-16 |
 | The same on the GPU | the same | float32 precision, no CPU fallback |
+| Multi-speaker model (speaker projection and conditional layer norms, `acoustic_ref.py --speakers`), on the CPU | the PyTorch copy with the same layers | every loss term within 5e-16, every gradient within 4e-14, the same durations, 40 Adam steps within 7e-15 |
+| The same on the GPU | the same | losses within 1.2e-7, gradient norms within 4.2e-6, no CPU fallback |
+| Warm start (`acoustic_init_from`) | the single-speaker model it starts from | identical losses and synthesis for any speaker embedding; models of another size refused |
+| Resuming multi-speaker training | the uninterrupted run, with speaker embeddings read from a file | bitwise identical; the utterance without an embedding is left out |
 | Pitch targets without outlier frames | the reference, with one 600 Hz frame in the parity batch | part of the parity rows above (the pitch loss is 0.706 with the frame left out, 1.761 with it) |
 | Encoder output depends on the symbols | a new base model on 24 random symbol sequences | the encoder output at each position varies by 0.42 of its size over the sequences (wotan's default embeddings: 0.02; the test requires 0.3) |
 | Pitch predictor reset | two resets with the same seed; the model before the reset | identical new weights; Adam moments and step counts cleared; every other parameter and its Adam state unchanged |

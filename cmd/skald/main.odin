@@ -12,9 +12,11 @@ import data "../../skald/data"
 import text "../../skald/text"
 import train "../../skald/train"
 import dsp "../../skald/dsp"
+import speaker "../../skald/speaker"
 import vocoder "../../skald/vocoder"
 import util "../../wotan/wotan/util"
 import "core:fmt"
+import "core:math"
 import "core:math/rand"
 import "core:os"
 import "core:strconv"
@@ -50,8 +52,13 @@ commands:
   dataset-info DIR                   summary of a prepared dataset
   tts-train [options]                train the acoustic model; a checkpoint in
                                      the run folder is resumed
-      --data DIR       prepared dataset (default <data root>/prepared/ljspeech)
+      --data DIR       prepared dataset (default <data root>/prepared/ljspeech);
+                       with speaker embeddings beside it (spk-embed) the
+                       model is multi-speaker
       --out DIR        run folder (default <data root>/runs/acoustic)
+      --init FILE      start a new run from a single-speaker model of the
+                       same size (a warm start; the speaker layers start
+                       neutral)
       --steps N        total training steps (default 1000000)
       --hours H        stop after H hours with a checkpoint (one session)
       --fresh          start over even if DIR has a checkpoint
@@ -67,11 +74,34 @@ commands:
       --hours H        stop after H hours
       --eval           only print the model's pitch error on the validation split
       --cpu            train on the CPU even if a GPU is available
+  tts-zero-shot [options]            zero-shot evaluation of a multi-speaker
+                                     model on unseen speakers: each speaker's
+                                     first utterances as the reference clip,
+                                     the next ones synthesised and scored
+                                     with the speaker encoder against the
+                                     rest (the recordings give the ceiling)
+      --model FILE     model (default <data root>/runs/acoustic_multi/acoustic.bin)
+      --vocoder FILE   vocoder (default <data root>/runs/vocoder/vocoder.bin)
+      --data DIR       prepared held-out set (default
+                       <data root>/prepared/libritts-r-test-clean)
+      --audio DIR      its audio folder (default <data root>/LibriTTS_R/test-clean)
+      --speaker-model FILE
+                       speaker encoder (default <data root>/runs/speaker/encoder_best.bin)
+      --ref-seconds S  length of the reference clips (default 10)
+      --sentences N    synthesised sentences per speaker (default 5)
+      --speakers N     at most N speakers (default all)
+      --out DIR        output (default: zero_shot beside the model)
+      --cpu            run on the CPU
   say [options] TEXT...              synthesise TEXT to a WAV file
       --model FILE     acoustic model (default <data root>/runs/acoustic/acoustic.bin)
       --vocoder FILE   neural vocoder (vocoder.bin); without it Griffin-Lim
       -o FILE          output (default say.wav)
       --pace X         speaking pace, > 1 slower (default 1)
+      --voice FILE,... recordings of the voice to speak in (multi-speaker
+                       models; zero-shot: a 10-s clip of anyone works)
+      --speaker-model FILE
+                       speaker encoder for --voice (default
+                       <data root>/runs/speaker/encoder_best.bin)
       --iters N        Griffin-Lim iterations (default 64)
       --cpu            run on the CPU
   voc-train [options]                train the vocoder; a checkpoint in the run
@@ -126,6 +156,16 @@ commands:
                                      speaker embedding to the others'
       --model FILE     encoder (default <data root>/runs/speaker/encoder_best.bin)
       --cpu            run on the CPU
+  spk-embed [options] DATASET        speaker embedding of every utterance of a
+                                     prepared dataset, for multi-speaker
+                                     training (DATASET/speaker_embeddings.bin)
+      --cache DIR,...  speaker feature caches holding the utterances (default
+                       prepared/speaker/train-clean-100, train-clean-360,
+                       dev-clean and test-clean, those that exist)
+      --audio DIR      compute utterances missing from the caches from the
+                       audio files (DIR: the folder of the dataset's audio)
+      --model FILE     encoder (default <data root>/runs/speaker/encoder_best.bin)
+      --cpu            run on the CPU
   --version                          print the version
   --help                             print this help
 
@@ -175,6 +215,8 @@ main :: proc() {
 		code = cmd_spk_similarity(args[1:])
 	case "spk-embed":
 		code = cmd_spk_embed(args[1:])
+	case "tts-zero-shot":
+		code = cmd_tts_zero_shot(args[1:])
 	case:
 		fmt.eprintfln("skald: unknown command %q", args[0])
 		fmt.eprint(USAGE)
@@ -879,6 +921,8 @@ cmd_say :: proc(args: []string) -> int {
 	iters := 64
 	cpu_only := false
 	voc_path := ""
+	spk_model := default_speaker_model()
+	voices := make([dynamic]string, context.temp_allocator)
 	words := make([dynamic]string, context.temp_allocator)
 	for i := 0; i < len(args); i += 1 {
 		value := i + 1 < len(args) ? args[i + 1] : ""
@@ -897,6 +941,12 @@ cmd_say :: proc(args: []string) -> int {
 			i += 1
 		case "--vocoder":
 			voc_path = value
+			i += 1
+		case "--voice":
+			for v in strings.split(value, ",", context.temp_allocator) {append(&voices, v)}
+			i += 1
+		case "--speaker-model":
+			spk_model = value
 			i += 1
 		case "--cpu":
 			cpu_only = true
@@ -933,6 +983,14 @@ cmd_say :: proc(args: []string) -> int {
 		return 1
 	}
 	defer acoustic.acoustic_model_free(&m)
+	if m.cfg.speaker_dim > 0 && len(voices) == 0 {
+		fmt.eprintfln("skald say: %s is a multi-speaker model; give the voice with --voice FILE (a recording of the speaker)", model)
+		return 2
+	}
+	if m.cfg.speaker_dim == 0 && len(voices) > 0 {
+		fmt.eprintfln("skald say: %s is a single-speaker model; it cannot take --voice", model)
+		return 2
+	}
 	voc: vocoder.Generator
 	if voc_path != "" {
 		vok: bool
@@ -960,7 +1018,19 @@ cmd_say :: proc(args: []string) -> int {
 		}
 	}
 	start := time.tick_now()
-	syn, sok := acoustic.synthesize(&m, r.symbols, pace)
+	voice: []f64
+	if len(voices) > 0 {
+		vok: bool
+		voice, vok = voice_embedding(voices[:], spk_model, on_gpu)
+		if !vok {
+			return 1
+		}
+		if len(voice) != m.cfg.speaker_dim {
+			fmt.eprintfln("skald say: the speaker encoder %s gives embeddings of length %d, the model takes %d", spk_model, len(voice), m.cfg.speaker_dim)
+			return 1
+		}
+	}
+	syn, sok := acoustic.synthesize(&m, r.symbols, pace, voice)
 	if !sok {
 		fmt.eprintln("skald say: nothing to say")
 		return 1
@@ -980,6 +1050,43 @@ cmd_say :: proc(args: []string) -> int {
 	fmt.printfln("%s: %.2f s of audio from model %s (step %d) through %s, %.2f s to synthesise", out, secs, model, step, voc_path != "" ? voc_path : "Griffin-Lim", time.duration_seconds(time.tick_since(start)))
 	fmt.println(text.symbols_to_string(r.symbols, context.temp_allocator))
 	return 0
+}
+
+// The voice of the recordings `files` as one speaker embedding: the mean of
+// their embeddings, scaled to length 1 (as each embedding is), from the
+// speaker encoder `model` (on the GPU when `on_gpu`). Allocated with the
+// temporary allocator; prints the reason when it fails.
+voice_embedding :: proc(files: []string, model: string, on_gpu: bool) -> (v: []f64, ok: bool) {
+	e, _, eok := speaker.encoder_load(model)
+	if !eok {
+		fmt.eprintfln("skald: cannot load the speaker encoder %s", model)
+		return nil, false
+	}
+	defer speaker.encoder_free(&e)
+	if on_gpu {speaker.encoder_to_device(&e)}
+	mels := make([]dsp.Mel_Spectrogram, len(files), context.temp_allocator)
+	for f, i in files {
+		mel, mok := speaker.utterance_mel_file(f, e.cfg, context.temp_allocator)
+		if !mok {
+			fmt.eprintfln("skald: cannot read %s (or it is silent)", f)
+			return nil, false
+		}
+		mels[i] = mel
+	}
+	emb := speaker.embed_utterances(&e, mels, allocator = context.temp_allocator)
+	v = make([]f64, e.cfg.embed, context.temp_allocator)
+	for row in emb {
+		for x, k in row {v[k] += x}
+	}
+	norm := 0.0
+	for x in v {norm += x * x}
+	norm = math.sqrt(norm)
+	if norm == 0 {
+		fmt.eprintln("skald: the speaker embedding of the voice recordings is zero")
+		return nil, false
+	}
+	for &x in v {x /= norm}
+	return v, true
 }
 
 cmd_voc_train :: proc(args: []string) -> int {

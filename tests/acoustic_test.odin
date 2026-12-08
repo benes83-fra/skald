@@ -42,42 +42,55 @@ acoustic_align_test :: proc() {
 // durations, every loss term, every gradient, and 40 Adam steps.
 acoustic_parity_test :: proc() {
 	fmt.println("acoustic_parity_test: acoustic model against PyTorch (losses, durations, gradients, 40 Adam steps)")
-	m := common.acoustic_parity_model()
+	acoustic_parity_check(false, common.REF_ACOUSTIC_DURATIONS[:], common.REF_ACOUSTIC_LOSSES[:], common.REF_ACOUSTIC_GRADS[:], common.REF_ACOUSTIC_TRAIN[:])
+}
+
+// The multi-speaker model (speaker projection and conditional layer norms)
+// against `acoustic_ref.py --speakers`.
+acoustic_speaker_parity_test :: proc() {
+	fmt.println("acoustic_speaker_parity_test: multi-speaker acoustic model against PyTorch (losses, durations, gradients, 40 Adam steps)")
+	acoustic_parity_check(true, common.REF_ACOUSTIC_SPK_DURATIONS[:], common.REF_ACOUSTIC_SPK_LOSSES[:], common.REF_ACOUSTIC_SPK_GRADS[:], common.REF_ACOUSTIC_SPK_TRAIN[:])
+}
+
+@(private = "file")
+acoustic_parity_check :: proc(speakers: bool, ref_dur: []int, ref_losses, ref_grads, ref_train: []f64) {
+	m := common.acoustic_parity_model(speakers)
 	defer acoustic.acoustic_model_free(&m)
 	r := common.acoustic_parity_run(&m)
 	defer delete(r.durations)
 	defer delete(r.grads)
-	same_dur := len(r.durations) == len(common.REF_ACOUSTIC_DURATIONS)
-	for d, i in r.durations {same_dur &&= i < len(common.REF_ACOUSTIC_DURATIONS) && d == common.REF_ACOUSTIC_DURATIONS[i]}
-	check(same_dur, "durations %v, reference %v", r.durations, common.REF_ACOUSTIC_DURATIONS)
+	same_dur := len(r.durations) == len(ref_dur)
+	for d, i in r.durations {same_dur &&= i < len(ref_dur) && d == ref_dur[i]}
+	check(same_dur, "durations %v, reference %v", r.durations, ref_dur)
 	names := [8]string{"mel", "postnet", "duration", "pitch", "energy", "forward_sum", "bin", "total"}
 	worst_loss := 0.0
 	for v, i in r.losses {
-		d := abs(v - common.REF_ACOUSTIC_LOSSES[i]) / max(abs(common.REF_ACOUSTIC_LOSSES[i]), 1e-300)
-		check(d < 1e-12, "%s loss %.15g, torch %.15g", names[i], v, common.REF_ACOUSTIC_LOSSES[i])
+		d := abs(v - ref_losses[i]) / max(abs(ref_losses[i]), 1e-300)
+		check(d < 1e-12, "%s loss %.15g, torch %.15g", names[i], v, ref_losses[i])
 		worst_loss = max(worst_loss, d)
 	}
-	check(len(r.grads) == len(common.REF_ACOUSTIC_GRADS), "%d gradient sums, reference %d", len(r.grads), len(common.REF_ACOUSTIC_GRADS))
+	check(len(r.grads) == len(ref_grads), "%d gradient sums, reference %d", len(r.grads), len(ref_grads))
 	// each sum relative to the parameter's gradient norm (some sums cancel to
 	// rounding level), each sum of squares relative to itself, with a floor:
 	// the attention key biases have an exactly zero gradient (a constant added
 	// to every key leaves the softmax unchanged), so theirs is rounding noise
 	worst_grad := 0.0
-	for i in 0 ..< min(len(r.grads), len(common.REF_ACOUSTIC_GRADS)) {
-		scale := i % 2 == 0 ? max(abs(common.REF_ACOUSTIC_GRADS[i]) + math.sqrt(common.REF_ACOUSTIC_GRADS[i + 1]), 1e-6) : max(common.REF_ACOUSTIC_GRADS[i], 1e-12)
-		d := abs(r.grads[i] - common.REF_ACOUSTIC_GRADS[i]) / scale
+	for i in 0 ..< min(len(r.grads), len(ref_grads)) {
+		scale := i % 2 == 0 ? max(abs(ref_grads[i]) + math.sqrt(ref_grads[i + 1]), 1e-6) : max(ref_grads[i], 1e-12)
+		d := abs(r.grads[i] - ref_grads[i]) / scale
 		if d > 1e-9 {
-			check(false, "gradient value %d (parameter %d): %.15g, torch %.15g", i, i / 2, r.grads[i], common.REF_ACOUSTIC_GRADS[i])
+			check(false, "gradient value %d (parameter %d): %.15g, torch %.15g", i, i / 2, r.grads[i], ref_grads[i])
 		}
 		worst_grad = max(worst_grad, d)
 	}
 	worst_train := 0.0
 	for v, i in r.train {
-		worst_train = max(worst_train, abs(v - common.REF_ACOUSTIC_TRAIN[i]) / abs(common.REF_ACOUSTIC_TRAIN[i]))
+		worst_train = max(worst_train, abs(v - ref_train[i]) / abs(ref_train[i]))
 	}
 	check(worst_train < 1e-9, "training losses differ by %.2e (relative)", worst_train)
 	fmt.printfln(
-		"    durations equal; losses within %.1e, gradients within %.1e, 40 training losses within %.1e (relative); %.4f -> %.4f",
+		"    %d parameters; durations equal; losses within %.1e, gradients within %.1e, 40 training losses within %.1e (relative); %.4f -> %.4f",
+		len(r.grads) / 2,
 		worst_loss,
 		worst_grad,
 		worst_train,
@@ -89,8 +102,11 @@ acoustic_parity_test :: proc() {
 // Training resumed from a checkpoint repeats the uninterrupted run: a small
 // model (with dropout) trained 6 steps on the generated recordings of
 // data_test.odin, against 3 steps, a checkpoint, and 3 more after loading it.
+// Once without speakers, once as a multi-speaker model with speaker
+// embeddings from a file beside the dataset (one utterance left without an
+// embedding, so training leaves it out).
 acoustic_resume_test :: proc() {
-	fmt.println("acoustic_resume_test: acoustic training resumed from a checkpoint repeats the uninterrupted run")
+	fmt.println("acoustic_resume_test: acoustic training resumed from a checkpoint repeats the uninterrupted run (single and multi-speaker)")
 	tmp, terr := os.make_directory_temp("", "skald_acoustic_test_*", context.allocator)
 	if terr != nil {
 		check(false, "cannot create a temporary folder")
@@ -128,7 +144,7 @@ acoustic_resume_test :: proc() {
 	prev := t.set_dropout_masks(.Counter)
 	defer t.set_dropout_masks(prev)
 
-	run :: proc(cfg: acoustic.Acoustic_Config, tcfg: acoustic.Train_Config, ds: ^data.Dataset, dir: string, resume_from: string) -> [dynamic]f64 {
+	run :: proc(cfg: acoustic.Acoustic_Config, tcfg: acoustic.Train_Config, ds: ^data.Dataset, dir: string, resume_from: string, st: acoustic.Speaker_Table) -> [dynamic]f64 {
 		opt := nn.adam_new(1e-3, 0.9, 0.98, 1e-9)
 		defer nn.adam_free(&opt)
 		m: acoustic.Acoustic_Model
@@ -147,29 +163,128 @@ acoustic_resume_test :: proc() {
 		defer acoustic.acoustic_model_free(&m)
 		log, _ := train.run_log_open(dir, acoustic.ACOUSTIC_LOG_COLUMNS, quiet = true)
 		defer train.run_log_close(&log)
-		_, ok := acoustic.acoustic_train(&m, &opt, ds, tcfg, &log, dir, start)
+		_, ok := acoustic.acoustic_train(&m, &opt, ds, tcfg, &log, dir, start, st)
 		check(ok, "acoustic_train failed in %s", dir)
 		out := make([dynamic]f64)
 		ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
 		for p in ps {append(&out, ..p.data.data)}
 		return out
 	}
-	full_dir := filepath.join({tmp, "full"}, context.temp_allocator) or_else ""
-	half_dir := filepath.join({tmp, "half"}, context.temp_allocator) or_else ""
-	full := run(cfg, tcfg, &ds, full_dir, "")
-	defer delete(full)
-	half_cfg := tcfg
-	half_cfg.steps = 3
-	first := run(cfg, half_cfg, &ds, half_dir, "")
-	delete(first)
-	resumed := run(cfg, tcfg, &ds, half_dir, filepath.join({half_dir, "checkpoint.bin"}, context.temp_allocator) or_else "")
-	defer delete(resumed)
-	differ := len(full) != len(resumed) ? -1 : 0
-	if differ == 0 {
-		for v, i in full {differ += v != resumed[i] ? 1 : 0}
+
+	// the embeddings file: every utterance but the last, 4 values each
+	SPK_DIM :: 4
+	ids := make([dynamic]string, context.temp_allocator)
+	values := make([dynamic]f32, context.temp_allocator)
+	for u, i in ds.utterances[:len(ds.utterances) - 1] {
+		append(&ids, u.id)
+		for j in 0 ..< SPK_DIM {append(&values, f32(0.5 * math.cos(0.7 * f64(j) + 1.1 * f64(i))))}
 	}
-	check(differ == 0, "%d of %d parameter values differ between the uninterrupted and the resumed run", differ, len(full))
-	fmt.printfln("    %d utterances, 6 steps with a checkpoint at step 3: resumed run identical (%d of %d parameter values differ)", len(ds.utterances), differ, len(full))
+	emb_path := data.embeddings_path(prep, context.temp_allocator)
+	wok := data.embeddings_write(emb_path, "skald-embeddings 1 dim=4 model=test", SPK_DIM, ids[:], values[:])
+	emb, rok := data.embeddings_read(emb_path)
+	same_file := wok && rok && emb.dim == SPK_DIM && emb.note == "skald-embeddings 1 dim=4 model=test" && len(emb.ids) == len(ids)
+	if same_file {
+		for id, i in ids {same_file &&= emb.ids[i] == id && emb.index[id] == i}
+		for v, i in values {same_file &&= emb.values[i] == v}
+	}
+	check(same_file, "the embeddings file does not read back as written (write %v, read %v)", wok, rok)
+	if !rok {return}
+	defer data.embeddings_destroy(&emb)
+	st := acoustic.speaker_table_make(&emb, &ds)
+	defer acoustic.speaker_table_destroy(&st)
+	tr, va := acoustic.acoustic_split(&ds, tcfg, context.temp_allocator, st.rows)
+	all_tr, all_va := acoustic.acoustic_split(&ds, tcfg, context.temp_allocator)
+	check(len(tr) + len(va) == len(all_tr) + len(all_va) - 1 && st.rows[len(ds.utterances) - 1] == -1, "the utterance without an embedding is not left out")
+
+	for multi in ([]bool{false, true}) {
+		mcfg := cfg
+		table: acoustic.Speaker_Table
+		if multi {
+			mcfg.speaker_dim = SPK_DIM
+			table = st
+		}
+		name := multi ? "multi" : "single"
+		full_dir := filepath.join({tmp, name, "full"}, context.temp_allocator) or_else ""
+		half_dir := filepath.join({tmp, name, "half"}, context.temp_allocator) or_else ""
+		full := run(mcfg, tcfg, &ds, full_dir, "", table)
+		defer delete(full)
+		half_cfg := tcfg
+		half_cfg.steps = 3
+		first := run(mcfg, half_cfg, &ds, half_dir, "", table)
+		delete(first)
+		resumed := run(mcfg, tcfg, &ds, half_dir, filepath.join({half_dir, "checkpoint.bin"}, context.temp_allocator) or_else "", table)
+		defer delete(resumed)
+		differ := len(full) != len(resumed) ? -1 : 0
+		if differ == 0 {
+			for v, i in full {differ += v != resumed[i] ? 1 : 0}
+		}
+		check(differ == 0, "%s-speaker: %d of %d parameter values differ between the uninterrupted and the resumed run", name, differ, len(full))
+		fmt.printfln("    %s-speaker: %d utterances, 6 steps with a checkpoint at step 3: resumed run identical (%d of %d parameter values differ)", name, multi ? len(tr) + len(va) : len(all_tr) + len(all_va), differ, len(full))
+	}
+	fmt.println("    embeddings file read back as written; the utterance without an embedding is left out")
+}
+
+// A multi-speaker model started from a single-speaker model (acoustic_init_from)
+// computes what that model computes, for any speaker embedding: the speaker
+// layers start neutral. A model of another size is refused.
+acoustic_warm_start_test :: proc() {
+	fmt.println("acoustic_warm_start_test: a multi-speaker model started from a single-speaker model computes the same")
+	tmp, terr := os.make_directory_temp("", "skald_acoustic_test_*", context.allocator)
+	if terr != nil {
+		check(false, "cannot create a temporary folder")
+		return
+	}
+	defer {
+		os.remove_all(tmp)
+		delete(tmp)
+	}
+	single := common.acoustic_parity_model()
+	defer acoustic.acoustic_model_free(&single)
+	path := filepath.join({tmp, "single.bin"}, context.temp_allocator) or_else ""
+	check(acoustic.acoustic_save(&single, path), "cannot save the single-speaker model")
+
+	cfg := common.ACOUSTIC_TINY
+	cfg.speaker_dim = common.ACOUSTIC_PARITY_SPEAKER_DIM
+	rand.reset(7)
+	multi := acoustic.acoustic_model_new(cfg)
+	defer acoustic.acoustic_model_free(&multi)
+	multi.f0_mean, multi.f0_std, multi.energy_mean, multi.energy_std = single.f0_mean, single.f0_std, single.energy_mean, single.energy_std
+	check(acoustic.acoustic_init_from(&multi, path), "acoustic_init_from failed")
+
+	losses :: proc(m: ^acoustic.Acoustic_Model, speakers: []f64) -> (out: [8]f64) {
+		db := common.acoustic_parity_batch(context.temp_allocator)
+		ab := acoustic.acoustic_batch_make(&db, m.cfg, false, speakers)
+		defer acoustic.acoustic_batch_free(&ab)
+		scope: t.Graph_Scope
+		defer t.graph_scope_destroy(&scope)
+		t.graph_begin(&scope, no_grad = true)
+		L := acoustic.acoustic_forward(m, &ab, common.ACOUSTIC_PARITY_WEIGHTS, false, &scope, context.temp_allocator)
+		terms := [8]^t.Tensor{L.mel, L.postnet, L.duration, L.pitch, L.energy, L.forward_sum, L.bin, L.total}
+		for x, i in terms {out[i] = t.tensor_item(x)}
+		t.graph_end(&scope)
+		return
+	}
+	want := losses(&single, nil)
+	got := losses(&multi, common.acoustic_parity_speakers(context.temp_allocator))
+	worst := 0.0
+	for v, i in want {worst = max(worst, abs(got[i] - v))}
+	check(worst == 0, "the warm-started model's losses differ by %.2e", worst)
+
+	syms := []int{8, 20, 1, 31, 45}
+	a, aok := acoustic.synthesize(&single, syms, allocator = context.temp_allocator)
+	b, bok := acoustic.synthesize(&multi, syms, speaker = []f64{0.3, -0.8, 0.5}, allocator = context.temp_allocator)
+	_, nok := acoustic.synthesize(&multi, syms, allocator = context.temp_allocator)
+	same := aok && bok && len(a.mel.data) == len(b.mel.data)
+	if same {for v, i in a.mel.data {same &&= v == b.mel.data[i]}}
+	check(same, "the warm-started model synthesises differently")
+	check(!nok, "a multi-speaker model synthesised without a speaker embedding")
+
+	other := common.ACOUSTIC_TINY
+	other.d_ff, other.speaker_dim = 32, 3
+	wrong := acoustic.acoustic_model_new(other)
+	defer acoustic.acoustic_model_free(&wrong)
+	check(!acoustic.acoustic_init_from(&wrong, path), "a model of another size was started from the file")
+	fmt.printfln("    losses equal (largest difference %.1e), synthesis equal, other sizes refused", worst)
 }
 
 // Resetting the pitch predictor gives it new random weights (the same for

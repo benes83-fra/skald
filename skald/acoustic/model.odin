@@ -12,9 +12,12 @@ A multi-speaker model (speaker_dim > 0) takes a speaker embedding (the S8
 encoder's d-vector) per utterance: a linear projection of it is added to the
 encoder output, and every layer norm of the decoder is followed by a scale
 and shift computed from it by two linear layers (the conditional layer norm
-of AdaSpeech, Chen et al. 2021). The scale layers start at weights 0 and
-bias 1 and the shift layers at 0, so a new multi-speaker model computes
-exactly what the same model without speakers computes.
+of AdaSpeech, Chen et al. 2021). The projection and the shift layers start
+at 0 and the scale layers at weights 0 and bias 1, so a new multi-speaker
+model computes exactly what the same model without speakers computes (and a
+model started from a trained single-speaker model, acoustic_init_from,
+starts as that model). They still learn: their weight gradients are the
+speaker embedding times the gradient of their output.
 */
 package acoustic
 
@@ -161,7 +164,7 @@ acoustic_model_new :: proc(cfg := ACOUSTIC_BASE) -> Acoustic_Model {
 	// positions alone and its output stops depending on the symbols.
 	for &v in m.embed.weight.data.data {v = rand.norm_float64()}
 	if cfg.speaker_dim > 0 {
-		m.speaker_proj = nn.linear_layer_new(cfg.speaker_dim, d)
+		m.speaker_proj = cond_linear_new(cfg.speaker_dim, d, 0)
 		m.cond = make([]Cond_Norm, cfg.dec_layers)
 		for &c in m.cond {
 			c = {
