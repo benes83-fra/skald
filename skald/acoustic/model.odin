@@ -3,8 +3,18 @@ The acoustic model: phoneme symbols to log-mel frames (FastSpeech 2, Ren et
 al. 2021, with the alignment learning of Badlani et al. 2022 as in FastPitch
 and RAD-TTS), trained with wotan. Guide: docs/acoustic_guide.md.
 
-    symbols ─► embedding ─► encoder ─► duration, pitch, energy ─► length regulator ─► decoder ─► mel ─► postnet
+    symbols ─► embedding ─► encoder ─(+)─► duration, pitch, energy ─► length regulator ─► decoder ─► mel ─► postnet
+                    │                 │                                                    │
+                    │      speaker embedding ─► linear            speaker embedding ─► conditional layer norm
                     └─► aligner (with the target mel) ─► durations for training
+
+A multi-speaker model (speaker_dim > 0) takes a speaker embedding (the S8
+encoder's d-vector) per utterance: a linear projection of it is added to the
+encoder output, and every layer norm of the decoder is followed by a scale
+and shift computed from it by two linear layers (the conditional layer norm
+of AdaSpeech, Chen et al. 2021). The scale layers start at weights 0 and
+bias 1 and the shift layers at 0, so a new multi-speaker model computes
+exactly what the same model without speakers computes.
 */
 package acoustic
 
@@ -31,6 +41,7 @@ Acoustic_Config :: struct {
 	pred_dropout:     f64,
 	postnet_dropout:  f64,
 	align_temperature: f64,
+	speaker_dim:      int, // length of the speaker embedding; 0: single speaker
 }
 
 // The base size fixed in S5 (docs/decisions/s5_throughput.md): the layout of
@@ -83,6 +94,12 @@ Aligner :: struct {
 	query1, query2, query3: nn.Conv1dLayer, // M -> 2M (3), ReLU, 2M -> M (1), ReLU, M -> A (1)
 }
 
+// The conditional layer norms of a decoder block: scale and shift of the
+// output of ln1 and of ln2, each a linear layer from the speaker embedding.
+Cond_Norm :: struct {
+	scale1, shift1, scale2, shift2: nn.LinearLayer,
+}
+
 Acoustic_Model :: struct {
 	cfg:          Acoustic_Config,
 	embed:        nn.EmbeddingLayer,
@@ -97,6 +114,8 @@ Acoustic_Model :: struct {
 	mel_out:      nn.LinearLayer,
 	postnet:      []nn.Conv1dLayer,
 	aligner:      Aligner,
+	speaker_proj: nn.LinearLayer, // speaker_dim -> d (multi-speaker only)
+	cond:         []Cond_Norm, // one per decoder block (multi-speaker only)
 	// normalisation of the pitch and energy targets (training set statistics)
 	f0_mean, f0_std:         f64,
 	energy_mean, energy_std: f64,
@@ -141,7 +160,28 @@ acoustic_model_new :: proc(cfg := ACOUSTIC_BASE) -> Acoustic_Model {
 	// the positional encoding (rms 0.71); the encoder then learns from the
 	// positions alone and its output stops depending on the symbols.
 	for &v in m.embed.weight.data.data {v = rand.norm_float64()}
+	if cfg.speaker_dim > 0 {
+		m.speaker_proj = nn.linear_layer_new(cfg.speaker_dim, d)
+		m.cond = make([]Cond_Norm, cfg.dec_layers)
+		for &c in m.cond {
+			c = {
+				scale1 = cond_linear_new(cfg.speaker_dim, d, 1),
+				shift1 = cond_linear_new(cfg.speaker_dim, d, 0),
+				scale2 = cond_linear_new(cfg.speaker_dim, d, 1),
+				shift2 = cond_linear_new(cfg.speaker_dim, d, 0),
+			}
+		}
+	}
 	return m
+}
+
+// A linear layer with weights 0 and every bias `bias`.
+@(private)
+cond_linear_new :: proc(n_in, n_out: int, bias: f64) -> nn.LinearLayer {
+	x := nn.linear_layer_new(n_in, n_out)
+	for &v in x.weights.data.data {v = 0}
+	for &v in x.bias.data.data {v = bias}
+	return x
 }
 
 @(private)
@@ -176,6 +216,7 @@ acoustic_model_free :: proc(m: ^Acoustic_Model) {
 	delete(m.encoder)
 	delete(m.decoder)
 	delete(m.postnet)
+	delete(m.cond)
 	m^ = {}
 }
 
@@ -225,7 +266,9 @@ acoustic_reset_pitch_predictor :: proc(m: ^Acoustic_Model, opt: ^nn.Adam = nil) 
 }
 
 // Every parameter tensor in a fixed order (optimizer, device, checkpoints,
-// and the PyTorch reference tools/ref/acoustic_ref.py).
+// and the PyTorch reference tools/ref/acoustic_ref.py). The speaker layers of
+// a multi-speaker model come last, so its first parameters are those of the
+// same model without speakers.
 acoustic_parameters :: proc(m: ^Acoustic_Model, allocator := context.allocator) -> [dynamic]^t.Tensor {
 	ps := make([dynamic]^t.Tensor, allocator)
 	lin :: proc(ps: ^[dynamic]^t.Tensor, x: ^nn.LinearLayer) {append(ps, x.weights, x.bias)}
@@ -257,7 +300,22 @@ acoustic_parameters :: proc(m: ^Acoustic_Model, allocator := context.allocator) 
 	conv(&ps, &a.query1)
 	conv(&ps, &a.query2)
 	conv(&ps, &a.query3)
+	if m.cfg.speaker_dim > 0 {
+		lin(&ps, &m.speaker_proj)
+		for &c in m.cond {
+			lin(&ps, &c.scale1)
+			lin(&ps, &c.shift1)
+			lin(&ps, &c.scale2)
+			lin(&ps, &c.shift2)
+		}
+	}
 	return ps
+}
+
+// The parameters a multi-speaker model adds (the tail of acoustic_parameters).
+speaker_parameter_count :: proc(m: ^Acoustic_Model) -> int {
+	if m.cfg.speaker_dim <= 0 {return 0}
+	return 2 + 8 * len(m.cond)
 }
 
 acoustic_parameter_count :: proc(m: ^Acoustic_Model) -> int {

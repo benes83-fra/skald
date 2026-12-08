@@ -83,16 +83,52 @@ bin_weight :: proc(cfg: Train_Config, step: int) -> f64 {
 	return min(1, f64(step - cfg.bin_start + 1) / f64(max(cfg.bin_ramp, 1)))
 }
 
+// The speaker embeddings of a dataset's utterances for a multi-speaker
+// model: `rows[i]` is the row of ds.utterances[i] in `emb`, or -1.
+Speaker_Table :: struct {
+	emb:  ^data.Embeddings,
+	rows: []int,
+}
+
+speaker_table_make :: proc(emb: ^data.Embeddings, ds: ^data.Dataset, allocator := context.allocator) -> Speaker_Table {
+	return {emb = emb, rows = data.embedding_rows(emb, ds, allocator)}
+}
+
+speaker_table_destroy :: proc(st: ^Speaker_Table, allocator := context.allocator) {
+	delete(st.rows, allocator)
+	st^ = {}
+}
+
+// The speaker embeddings of the utterances `idx` one after the other, for
+// acoustic_batch_make; nil for a single-speaker model.
+batch_speakers :: proc(m: ^Acoustic_Model, st: Speaker_Table, idx: []int, allocator := context.allocator) -> []f64 {
+	D := m.cfg.speaker_dim
+	if D <= 0 {return nil}
+	out := make([]f64, len(idx) * D, allocator)
+	for u, k in idx {
+		for v, j in data.embedding_row(st.emb, st.rows[u]) {out[k * D + j] = f64(v)}
+	}
+	return out
+}
+
+// Whether the table fits the model: a multi-speaker model needs embeddings
+// of its length; a single-speaker model none.
+speaker_table_fits :: proc(m: ^Acoustic_Model, st: Speaker_Table) -> bool {
+	if m.cfg.speaker_dim <= 0 {return st.emb == nil}
+	return st.emb != nil && st.emb.dim == m.cfg.speaker_dim
+}
+
 // The training and validation utterances of a prepared dataset: the split by
 // utterance id, keeping utterances with at least as many frames as symbols
-// (the aligner needs one frame per symbol) and at most MAX_FRAMES.
-acoustic_split :: proc(ds: ^data.Dataset, cfg: Train_Config, allocator := context.allocator) -> (train_idx, val_idx: [dynamic]int) {
+// (the aligner needs one frame per symbol) and at most MAX_FRAMES, and with
+// `rows` those that have a speaker embedding (rows[i] >= 0).
+acoustic_split :: proc(ds: ^data.Dataset, cfg: Train_Config, allocator := context.allocator, rows: []int = nil) -> (train_idx, val_idx: [dynamic]int) {
 	tr, va := data.dataset_split(ds, .By_Utterance, cfg.val_percent, context.temp_allocator)
 	train_idx = make([dynamic]int, allocator)
 	val_idx = make([dynamic]int, allocator)
 	usable :: proc(u: data.Utterance) -> bool {return u.frames >= u.n_symbols && u.frames <= MAX_FRAMES && u.n_symbols > 0}
-	for i in tr {if usable(ds.utterances[i]) {append(&train_idx, i)}}
-	for i in va {if usable(ds.utterances[i]) {append(&val_idx, i)}}
+	for i in tr {if usable(ds.utterances[i]) && (rows == nil || rows[i] >= 0) {append(&train_idx, i)}}
+	for i in va {if usable(ds.utterances[i]) && (rows == nil || rows[i] >= 0) {append(&val_idx, i)}}
 	return
 }
 
@@ -112,7 +148,8 @@ Train_Result :: struct {
 // cfg.checkpoint_every steps, at a session stop and at the end; at each
 // validation acoustic.bin (the model), align_<step>.png (the soft alignment
 // of the first validation utterance) and sample_<step>.wav (its synthesis
-// through Griffin-Lim).
+// through Griffin-Lim). A multi-speaker model needs `st`, the speaker
+// embeddings of the utterances; utterances without one are left out.
 acoustic_train :: proc(
 	m: ^Acoustic_Model,
 	opt: ^nn.Adam,
@@ -121,8 +158,12 @@ acoustic_train :: proc(
 	log: ^train.Run_Log,
 	run_dir: string,
 	start_step := 0,
+	st := Speaker_Table{},
 ) -> (result: Train_Result, ok: bool) {
-	train_idx, val_idx := acoustic_split(ds, cfg)
+	if !speaker_table_fits(m, st) {
+		return {}, false
+	}
+	train_idx, val_idx := acoustic_split(ds, cfg, rows = st.rows)
 	defer delete(train_idx)
 	defer delete(val_idx)
 	if len(train_idx) == 0 {
@@ -168,11 +209,12 @@ acoustic_train :: proc(
 			data.batch_plan_destroy(&plan)
 			plan = data.epoch_batches(ds, train_idx[:], bcfg, epoch)
 		}
-		db, bok := data.batch_load(ds, data.batch_indices(plan, step - base), context.temp_allocator)
+		ids := data.batch_indices(plan, step - base)
+		db, bok := data.batch_load(ds, ids, context.temp_allocator)
 		if !bok {
 			return result, false
 		}
-		ab := acoustic_batch_make(&db, m.cfg, on_device)
+		ab := acoustic_batch_make(&db, m.cfg, on_device, batch_speakers(m, st, ids, context.temp_allocator))
 		rand.reset(cfg.seed * 7919 + u64(step) + 1)
 		w := LOSS_WEIGHTS_DEFAULT
 		w.bin = bin_weight(cfg, step)
@@ -195,7 +237,7 @@ acoustic_train :: proc(
 
 		evaluate := step % cfg.eval_every == 0 || step == cfg.steps
 		if evaluate && len(eval_idx) > 0 {
-			val = validate(m, ds, eval_idx, bcfg, cfg, w, run_dir, step, &scope)
+			val = validate(m, ds, st, eval_idx, bcfg, cfg, w, run_dir, step, &scope)
 			result.val_mel, result.val_mcd = val.mel, val.mcd
 			acoustic_save(m, model_path, nil, step)
 		}
@@ -252,7 +294,7 @@ Val_Scores :: struct {
 // the alignment plot of idx[0], and MCD-DTW of cfg.eval_synth synthesised
 // utterances against their recordings (the first one written as a WAV).
 @(private = "file")
-validate :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, idx: []int, bcfg: data.Batch_Config, cfg: Train_Config, w: Loss_Weights, run_dir: string, step: int, scope: ^t.Graph_Scope) -> (v: Val_Scores) {
+validate :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, st: Speaker_Table, idx: []int, bcfg: data.Batch_Config, cfg: Train_Config, w: Loss_Weights, run_dir: string, step: int, scope: ^t.Graph_Scope) -> (v: Val_Scores) {
 	on_device := t.tensor_is_on_device(m.embed.weight)
 	plan := data.epoch_batches(ds, idx, bcfg, 0, context.temp_allocator)
 	mel_sum, post_sum, fs_sum, pitch_sum, n := 0.0, 0.0, 0.0, 0.0, 0.0
@@ -261,7 +303,7 @@ validate :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, idx: []int, bcfg: data.B
 		ids := data.batch_indices(plan, b)
 		db, ok := data.batch_load(ds, ids, context.temp_allocator)
 		if !ok {continue}
-		ab := acoustic_batch_make(&db, m.cfg, on_device)
+		ab := acoustic_batch_make(&db, m.cfg, on_device, batch_speakers(m, st, ids, context.temp_allocator))
 		t.graph_begin(scope, no_grad = true)
 		L := acoustic_forward(m, &ab, w, false, scope, context.temp_allocator)
 		k := f64(len(ids))
@@ -290,7 +332,7 @@ validate :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, idx: []int, bcfg: data.B
 		if !ok {continue}
 		symbols := make([]int, len(f.symbols), context.temp_allocator)
 		for s, j in f.symbols {symbols[j] = int(s)}
-		syn, sok := synthesize(m, symbols, allocator = context.temp_allocator)
+		syn, sok := synthesize(m, symbols, speaker = batch_speakers(m, st, {u}, context.temp_allocator), allocator = context.temp_allocator)
 		if !sok {continue}
 		target := dsp.Mel_Spectrogram {
 			data   = make([]f64, len(f.mel), context.temp_allocator),
@@ -380,8 +422,12 @@ acoustic_fit_pitch :: proc(
 	log: ^train.Run_Log,
 	out_path: string,
 	model_step := 0,
+	st := Speaker_Table{},
 ) -> (result: Pitch_Fit_Result, ok: bool) {
-	train_idx, val_idx := acoustic_split(ds, tcfg)
+	if !speaker_table_fits(m, st) {
+		return {}, false
+	}
+	train_idx, val_idx := acoustic_split(ds, tcfg, rows = st.rows)
 	defer delete(train_idx)
 	defer delete(val_idx)
 	if len(train_idx) == 0 || len(val_idx) == 0 {
@@ -415,11 +461,12 @@ acoustic_fit_pitch :: proc(
 			data.batch_plan_destroy(&plan)
 			plan = data.epoch_batches(ds, train_idx[:], bcfg, epoch)
 		}
-		db, bok := data.batch_load(ds, data.batch_indices(plan, step - base), context.temp_allocator)
+		ids := data.batch_indices(plan, step - base)
+		db, bok := data.batch_load(ds, ids, context.temp_allocator)
 		if !bok {
 			return result, false
 		}
-		ab := acoustic_batch_make(&db, m.cfg, on_device)
+		ab := acoustic_batch_make(&db, m.cfg, on_device, batch_speakers(m, st, ids, context.temp_allocator))
 		rand.reset(fcfg.seed * 7919 + u64(step) + 1)
 		t.graph_begin(&scope)
 		nn.adam_zero_grad(opt)
@@ -436,7 +483,7 @@ acoustic_fit_pitch :: proc(
 
 		val := -1.0
 		if step % fcfg.eval_every == 0 {
-			val = validate_pitch(m, ds, val_idx[:], bcfg, &scope)
+			val = validate_pitch(m, ds, st, val_idx[:], bcfg, &scope)
 			if result.best_val < 0 || val < result.best_val {
 				result.best_val, result.best_step = val, step
 				since_best = 0
@@ -474,8 +521,11 @@ acoustic_fit_pitch :: proc(
 // The pitch predictor's error (normalised pitch MSE, without dropout) over
 // the whole validation split of `ds` (split and batches as tcfg), the measure
 // acoustic_fit_pitch stops on.
-acoustic_pitch_error :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, tcfg: Train_Config) -> (err: f64, ok: bool) {
-	_, val_idx := acoustic_split(ds, tcfg, context.temp_allocator)
+acoustic_pitch_error :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, tcfg: Train_Config, st := Speaker_Table{}) -> (err: f64, ok: bool) {
+	if !speaker_table_fits(m, st) {
+		return 0, false
+	}
+	_, val_idx := acoustic_split(ds, tcfg, context.temp_allocator, st.rows)
 	if len(val_idx) == 0 {
 		return 0, false
 	}
@@ -485,13 +535,13 @@ acoustic_pitch_error :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, tcfg: Train_
 	bcfg.max_size = tcfg.max_size
 	scope: t.Graph_Scope
 	defer t.graph_scope_destroy(&scope)
-	return validate_pitch(m, ds, val_idx[:], bcfg, &scope), true
+	return validate_pitch(m, ds, st, val_idx[:], bcfg, &scope), true
 }
 
 // The pitch predictor's error (normalised pitch MSE, without dropout) over
 // `idx`, the mean over utterances.
 @(private = "file")
-validate_pitch :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, idx: []int, bcfg: data.Batch_Config, scope: ^t.Graph_Scope) -> f64 {
+validate_pitch :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, st: Speaker_Table, idx: []int, bcfg: data.Batch_Config, scope: ^t.Graph_Scope) -> f64 {
 	on_device := t.tensor_is_on_device(m.embed.weight)
 	plan := data.epoch_batches(ds, idx, bcfg, 0, context.temp_allocator)
 	sum, n := 0.0, 0.0
@@ -499,7 +549,7 @@ validate_pitch :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, idx: []int, bcfg: 
 		ids := data.batch_indices(plan, b)
 		db, ok := data.batch_load(ds, ids, context.temp_allocator)
 		if !ok {continue}
-		ab := acoustic_batch_make(&db, m.cfg, on_device)
+		ab := acoustic_batch_make(&db, m.cfg, on_device, batch_speakers(m, st, ids, context.temp_allocator))
 		t.graph_begin(scope, no_grad = true)
 		L := pitch_fit_forward(m, &ab, false, context.temp_allocator)
 		sum += f64(len(ids)) * t.tensor_item(L)

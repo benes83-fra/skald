@@ -12,17 +12,19 @@ import "core:strings"
 // format name, the configuration, the pitch and energy statistics and the
 // training step:
 //
-//     skald-acoustic 1 d_model=256 heads=2 ... f0_mean=211.4 ... step=120000
+//     skald-acoustic 2 d_model=256 heads=2 ... speaker_dim=256 f0_mean=211.4 ... step=120000
+//
+// Version 1 files (single-speaker models) have no speaker_dim and still load.
 
 ACOUSTIC_FILE_MAGIC :: "skald-acoustic"
-ACOUSTIC_FILE_VERSION :: 1
+ACOUSTIC_FILE_VERSION :: 2
 
 // Saves the model (and with `opt` its Adam state, for resuming) with the
 // training step reached, through a temporary file and a rename.
 acoustic_save :: proc(m: ^Acoustic_Model, path: string, opt: ^nn.Adam = nil, step := 0) -> bool {
 	c := m.cfg
 	meta := fmt.tprintf(
-		"%s %d d_model=%d heads=%d d_ff=%d ff_kernel=%d enc_layers=%d dec_layers=%d pred_filter=%d pred_kernel=%d postnet_layers=%d postnet_channels=%d postnet_kernel=%d n_mels=%d align_channels=%d dropout=%v pred_dropout=%v postnet_dropout=%v align_temperature=%v f0_mean=%v f0_std=%v energy_mean=%v energy_std=%v step=%d",
+		"%s %d d_model=%d heads=%d d_ff=%d ff_kernel=%d enc_layers=%d dec_layers=%d pred_filter=%d pred_kernel=%d postnet_layers=%d postnet_channels=%d postnet_kernel=%d n_mels=%d align_channels=%d dropout=%v pred_dropout=%v postnet_dropout=%v align_temperature=%v speaker_dim=%d f0_mean=%v f0_std=%v energy_mean=%v energy_std=%v step=%d",
 		ACOUSTIC_FILE_MAGIC,
 		ACOUSTIC_FILE_VERSION,
 		c.d_model,
@@ -42,6 +44,7 @@ acoustic_save :: proc(m: ^Acoustic_Model, path: string, opt: ^nn.Adam = nil, ste
 		c.pred_dropout,
 		c.postnet_dropout,
 		c.align_temperature,
+		c.speaker_dim,
 		m.f0_mean,
 		m.f0_std,
 		m.energy_mean,
@@ -70,9 +73,10 @@ acoustic_file_info :: proc(path: string) -> (info: Acoustic_File_Info, ok: bool)
 		return {}, false
 	}
 	fields := strings.fields(string(meta), context.temp_allocator)
-	if len(fields) < 2 || fields[0] != ACOUSTIC_FILE_MAGIC || fields[1] != "1" {
+	if len(fields) < 2 || fields[0] != ACOUSTIC_FILE_MAGIC || (fields[1] != "1" && fields[1] != "2") {
 		return {}, false
 	}
+	version := fields[1] == "1" ? 1 : 2
 	c := &info.cfg
 	Key_Int :: struct {key: string, p: ^int}
 	Key_F64 :: struct {key: string, p: ^f64}
@@ -91,6 +95,7 @@ acoustic_file_info :: proc(path: string) -> (info: Acoustic_File_Info, ok: bool)
 		{"n_mels", &c.n_mels},
 		{"align_channels", &c.align_channels},
 		{"step", &info.step},
+		{"speaker_dim", &c.speaker_dim}, // last: not in version 1
 	}
 	floats := [?]Key_F64 {
 		{"dropout", &c.dropout},
@@ -127,7 +132,8 @@ acoustic_file_info :: proc(path: string) -> (info: Acoustic_File_Info, ok: bool)
 			}
 		}
 	}
-	ok = seen == len(ints) + len(floats) && c.d_model > 0 && c.heads > 0 && c.d_model % c.heads == 0 && c.n_mels > 0 && info.f0_std > 0 && info.energy_std > 0
+	want := len(ints) + len(floats) - (version == 1 ? 1 : 0)
+	ok = seen == want && c.speaker_dim >= 0 && c.d_model > 0 && c.heads > 0 && c.d_model % c.heads == 0 && c.n_mels > 0 && info.f0_std > 0 && info.energy_std > 0
 	return info, ok
 }
 
@@ -154,4 +160,41 @@ acoustic_load :: proc(path: string, opt: ^nn.Adam = nil) -> (m: Acoustic_Model, 
 		return {}, 0, false
 	}
 	return m, info.step, true
+}
+
+// Starts a multi-speaker model from a trained model without speakers (a warm
+// start): every parameter of `path` is copied into the matching first
+// parameters of `m` (see acoustic_parameters); the speaker layers keep their
+// initial values, so `m` then computes what the loaded model computes. The
+// two configurations must be equal apart from speaker_dim. The pitch and
+// energy statistics of `m` are left as they are. `m` must be on the host.
+acoustic_init_from :: proc(m: ^Acoustic_Model, path: string) -> bool {
+	info, iok := acoustic_file_info(path)
+	if !iok || info.cfg.speaker_dim != 0 {
+		return false
+	}
+	want := m.cfg
+	want.speaker_dim = 0
+	if info.cfg != want {
+		return false
+	}
+	src, _, ok := acoustic_load(path)
+	if !ok {
+		return false
+	}
+	defer acoustic_model_free(&src)
+	from := acoustic_parameters(&src, context.temp_allocator)
+	to := acoustic_parameters(m, context.temp_allocator)
+	defer delete(from)
+	defer delete(to)
+	if len(to) != len(from) + speaker_parameter_count(m) {
+		return false
+	}
+	for p, i in from {
+		if len(p.data.data) != len(to[i].data.data) {
+			return false
+		}
+		copy(to[i].data.data, p.data.data)
+	}
+	return true
 }

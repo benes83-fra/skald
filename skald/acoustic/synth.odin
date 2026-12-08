@@ -21,11 +21,13 @@ synthesis_destroy :: proc(s: ^Synthesis) {
 
 // Inference for one symbol sequence: encoder, predicted durations
 // (exp(prediction) - 1, rounded, at least 0; `pace` > 1 speaks slower),
-// predicted pitch and energy, length regulator, decoder and postnet. The
-// model may be on the CPU or the GPU. False for an empty input.
-synthesize :: proc(m: ^Acoustic_Model, symbols: []int, pace := 1.0, allocator := context.allocator) -> (out: Synthesis, ok: bool) {
+// predicted pitch and energy, length regulator, decoder and postnet. A
+// multi-speaker model needs `speaker`, a speaker embedding of length
+// cfg.speaker_dim (the voice to speak in). The model may be on the CPU or the
+// GPU. False for an empty input or a missing speaker embedding.
+synthesize :: proc(m: ^Acoustic_Model, symbols: []int, pace := 1.0, speaker: []f64 = nil, allocator := context.allocator) -> (out: Synthesis, ok: bool) {
 	S := len(symbols)
-	if S == 0 {
+	if S == 0 || (m.cfg.speaker_dim > 0 && len(speaker) != m.cfg.speaker_dim) {
 		return {}, false
 	}
 	cfg := m.cfg
@@ -38,9 +40,15 @@ synthesize :: proc(m: ^Acoustic_Model, symbols: []int, pace := 1.0, allocator :=
 	}
 	ids_t := konst_new(ids, {1, S, 1, 1}, 1, S)
 	mask_t := konst_new(ones, {1, S, 1, 1}, 1, S)
+	spk_t: ^t.Tensor
+	if m.cfg.speaker_dim > 0 {
+		spk_t = konst_new(speaker, {1, m.cfg.speaker_dim, 1, 1}, 1, m.cfg.speaker_dim)
+		if on_device {gpu.to_device(spk_t)}
+	}
 	defer {
 		t.tensor_free(ids_t)
 		t.tensor_free(mask_t)
+		if spk_t != nil {t.tensor_free(spk_t)}
 	}
 	if on_device {gpu.to_device([]^t.Tensor{ids_t, mask_t})}
 
@@ -49,6 +57,7 @@ synthesize :: proc(m: ^Acoustic_Model, symbols: []int, pace := 1.0, allocator :=
 	t.graph_begin(&scope, no_grad = true)
 	x := nn.positional_encoding_forward(&m.pos, nn.embedding_layer_forward(&m.embed, ids_t))
 	for &b in m.encoder {x = fft_block_forward(&b, x, mask_t, 0, false)}
+	x = add_speaker(m, x, spk_t, 1, S)
 	dur_pred := t.tensor_values(predictor_forward(&m.duration, x, 0, false))
 	durations := make([]int, S, allocator)
 	T := 0
@@ -72,7 +81,7 @@ synthesize :: proc(m: ^Acoustic_Model, symbols: []int, pace := 1.0, allocator :=
 	fm := konst_new(frame_mask, {1, T, 1, 1}, 1, T)
 	defer t.tensor_free(fm)
 	if on_device {gpu.to_device(fm)}
-	for &b in m.decoder {y = fft_block_forward(&b, y, fm, 0, false)}
+	y = decoder_forward(m, y, fm, spk_t, 1, T, false)
 	mel := t.tensor_reshape(nn.linear_forward(&m.mel_out, y), {1, T, cfg.n_mels, 1})
 	post := postnet_forward(m, mel, false)
 	vals := t.tensor_values(post)

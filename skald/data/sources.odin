@@ -114,47 +114,64 @@ list_vctk :: proc(dir: string, mic := "mic1") -> (l: Source_List, ok: bool) {
 // <id>.normalized.txt), for example <root>/LibriTTS_R/train-clean-100: 24 kHz
 // audio, the speaker is the first folder level.
 list_libritts_r :: proc(dir: string) -> (l: Source_List, ok: bool) {
-	speakers, err := os.read_all_directory_by_path(dir, context.temp_allocator)
-	if err != nil {
-		return {}, false
-	}
-	defer os.file_info_slice_delete(speakers, context.temp_allocator)
 	l.dir = strings.clone(dir)
-	for sp in speakers {
-		if sp.type != .Directory {
-			continue
-		}
-		chapters, cerr := os.read_all_directory_by_path(sp.fullpath, context.temp_allocator)
-		if cerr != nil {
-			continue
-		}
-		defer os.file_info_slice_delete(chapters, context.temp_allocator)
-		for ch in chapters {
-			if ch.type != .Directory {
-				continue
-			}
-			files, ferr := os.read_all_directory_by_path(ch.fullpath, context.temp_allocator)
-			if ferr != nil {
-				continue
-			}
-			defer os.file_info_slice_delete(files, context.temp_allocator)
-			for f in files {
-				if !strings.has_suffix(f.name, ".wav") {
-					continue
-				}
-				id := f.name[:len(f.name) - len(".wav")]
-				txt_path, _ := filepath.join({ch.fullpath, strings.concatenate({id, ".normalized.txt"}, context.temp_allocator)}, context.temp_allocator)
-				text, terr := os.read_entire_file(txt_path, context.temp_allocator)
-				if terr != nil {
-					continue
-				}
-				audio_rel := strings.concatenate({sp.name, "/", ch.name, "/", f.name}, context.temp_allocator)
-				append(&l.sources, Source{id = own(&l, id), speaker = own(&l, sp.name), audio = own(&l, audio_rel), text = own(&l, strings.trim_space(string(text)))})
-			}
+	add_libritts_r(&l, dir, "") or_return
+	sort_sources(&l)
+	return l, len(l.sources) > 0
+}
+
+// Several LibriTTS-R subsets of the folder `root` (<root>/<subset>/...) as one
+// list, for example train-clean-100 and train-clean-360: the audio paths are
+// relative to `root` and start with the subset's name. Utterance ids and
+// speakers are unique across LibriTTS-R's subsets. False if a subset is
+// missing or holds no utterances.
+list_libritts_r_subsets :: proc(root: string, subsets: []string) -> (l: Source_List, ok: bool) {
+	l.dir = strings.clone(root)
+	for sub in subsets {
+		dir, _ := filepath.join({root, sub}, context.temp_allocator)
+		before := len(l.sources)
+		if !add_libritts_r(&l, dir, sub) || len(l.sources) == before {
+			source_list_destroy(&l)
+			return {}, false
 		}
 	}
 	sort_sources(&l)
 	return l, len(l.sources) > 0
+}
+
+// Adds the utterances of the LibriTTS-R subset folder `dir` to `l`, with
+// `prefix` + "/" in front of the audio paths when it is not empty.
+@(private)
+add_libritts_r :: proc(l: ^Source_List, dir, prefix: string) -> bool {
+	if !os.is_dir(dir) {
+		return false
+	}
+	lead := len(prefix) > 0 ? strings.concatenate({prefix, "/"}, context.temp_allocator) : ""
+	for sp in dir_entries(dir, context.temp_allocator) {
+		if !sp.is_dir {
+			continue
+		}
+		for ch in dir_entries(sp.path, context.temp_allocator) {
+			if !ch.is_dir {
+				continue
+			}
+			for f in dir_entries(ch.path, context.temp_allocator) {
+				name := filepath.base(f.path)
+				if f.is_dir || !strings.has_suffix(name, ".wav") {
+					continue
+				}
+				id := name[:len(name) - len(".wav")]
+				txt_path, _ := filepath.join({ch.path, strings.concatenate({id, ".normalized.txt"}, context.temp_allocator)}, context.temp_allocator)
+				text, terr := os.read_entire_file(txt_path, context.temp_allocator)
+				if terr != nil {
+					continue
+				}
+				audio_rel := strings.concatenate({lead, filepath.base(sp.path), "/", filepath.base(ch.path), "/", name}, context.temp_allocator)
+				append(&l.sources, Source{id = own(l, id), speaker = own(l, filepath.base(sp.path)), audio = own(l, audio_rel), text = own(l, strings.trim_space(string(text)))})
+			}
+		}
+	}
+	return true
 }
 
 // The user's own recordings: every .wav, .flac or .mp3 file in `dir` that

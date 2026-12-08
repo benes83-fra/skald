@@ -26,11 +26,14 @@ Acoustic_Batch :: struct {
 	src_rows:       [][]int, // per utterance: b·S + s for s < S_b
 	mel_rows:       [][]int, // per utterance: b·T + t for t < T_b
 	ctc_targets:    [][]int, // per utterance 1 ..= S_b
+	speaker:        ^t.Tensor, // [B, speaker_dim] speaker embeddings (multi-speaker models)
 	consts:         [dynamic]^t.Tensor, // every tensor above, for freeing
 }
 
-// Builds the tensors of a batch (moved to the device when `on_device`).
-acoustic_batch_make :: proc(b: ^data.Batch, cfg: Acoustic_Config, on_device: bool) -> Acoustic_Batch {
+// Builds the tensors of a batch (moved to the device when `on_device`). A
+// multi-speaker model (cfg.speaker_dim > 0) needs `speakers`, the speaker
+// embedding of each utterance one after the other [B · speaker_dim].
+acoustic_batch_make :: proc(b: ^data.Batch, cfg: Acoustic_Config, on_device: bool, speakers: []f64 = nil) -> Acoustic_Batch {
 	B, S, T, M := b.size, b.n_symbols, b.frames, b.n_mels
 	ab := Acoustic_Batch {
 		B = B,
@@ -81,6 +84,10 @@ acoustic_batch_make :: proc(b: ^data.Batch, cfg: Acoustic_Config, on_device: boo
 		}
 		ab.mel_rows[k] = make([]int, tk)
 		for i in 0 ..< tk {ab.mel_rows[k][i] = k * T + i}
+	}
+	if cfg.speaker_dim > 0 {
+		assert(len(speakers) == B * cfg.speaker_dim, "acoustic_batch_make: a multi-speaker model needs a speaker embedding per utterance")
+		ab.speaker = konst(&ab, speakers, {B, cfg.speaker_dim, 1, 1}, B, cfg.speaker_dim)
 	}
 	if on_device {
 		gpu.to_device(ab.consts[:])
@@ -179,6 +186,7 @@ acoustic_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, w: Loss_Weight
 	// encoder and variance adaptor
 	x := nn.positional_encoding_forward(&m.pos, emb)
 	for &b in m.encoder {x = fft_block_forward(&b, x, ab.src_key_mask, cfg.dropout, training)}
+	x = add_speaker(m, x, ab.speaker, ab.B, ab.S)
 	dur_pred := predictor_forward(&m.duration, x, cfg.pred_dropout, training)
 	pitch_pred := predictor_forward(&m.pitch, x, cfg.pred_dropout, training)
 	x = t.tensor_add(x, nn.conv1d_layer_forward(&m.pitch_embed, pitch_target))
@@ -188,7 +196,7 @@ acoustic_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, w: Loss_Weight
 	// length regulator, decoder, postnet
 	y, _ := t.tensor_length_regulate(x, out.durations, ab.T, allocator = t.graph_allocator(scope))
 	y = nn.positional_encoding_forward(&m.pos, y)
-	for &b in m.decoder {y = fft_block_forward(&b, y, ab.mel_key_mask, cfg.dropout, training)}
+	y = decoder_forward(m, y, ab.mel_key_mask, ab.speaker, ab.B, ab.T, training)
 	mel := t.tensor_reshape(nn.linear_forward(&m.mel_out, y), ab.mel.shape)
 	post := postnet_forward(m, mel, training)
 
@@ -224,7 +232,7 @@ pitch_fit_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, training: boo
 	_, pitch_target, _ := align_and_targets(m, ab, emb, false, false, &out, allocator)
 	x := nn.positional_encoding_forward(&m.pos, emb)
 	for &b in m.encoder {x = fft_block_forward(&b, x, ab.src_key_mask, cfg.dropout, false)}
-	x = t.tensor_detach(x)
+	x = t.tensor_detach(add_speaker(m, x, ab.speaker, ab.B, ab.S))
 	pred := predictor_forward(&m.pitch, x, cfg.pred_dropout, training)
 	d := t.tensor_sub(t.tensor_reshape(pred, pitch_target.shape), pitch_target)
 	return t.tensor_masked_mean(t.tensor_mul(d, d), ab.src_mask)
@@ -342,12 +350,54 @@ align_and_targets :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, emb: ^t.Tenso
 	return
 }
 
-fft_block_forward :: proc(b: ^FFT_Block, x, key_mask: ^t.Tensor, p: f64, training: bool) -> ^t.Tensor {
+// An FFT block. With `cond` (scale and shift of ln1, then of ln2, each
+// [B, T, d]) the output of each layer norm is multiplied by its scale and the
+// shift is added: the conditional layer norm.
+fft_block_forward :: proc(b: ^FFT_Block, x, key_mask: ^t.Tensor, p: f64, training: bool, cond: []^t.Tensor = nil) -> ^t.Tensor {
 	a := t.tensor_dropout(nn.multi_head_attention_layer_forward(&b.attn, x, key_mask), p, training)
 	h := nn.layer_norm_layer_forward(&b.ln1, t.tensor_add(x, a))
+	if cond != nil {h = t.tensor_add(t.tensor_mul(h, cond[0]), cond[1])}
 	f := nn.conv1d_layer_forward(&b.conv2, t.tensor_relu(nn.conv1d_layer_forward(&b.conv1, h)))
 	f = t.tensor_dropout(f, p, training)
-	return nn.layer_norm_layer_forward(&b.ln2, t.tensor_add(h, f))
+	out := nn.layer_norm_layer_forward(&b.ln2, t.tensor_add(h, f))
+	if cond != nil {out = t.tensor_add(t.tensor_mul(out, cond[2]), cond[3])}
+	return out
+}
+
+// `v` [B, d] (rows) as [B, T, d]: every time step a copy of its row.
+@(private)
+spread_time :: proc(v: ^t.Tensor, B, T, d: int) -> ^t.Tensor {
+	zeros := make([]int, T, context.temp_allocator)
+	return t.tensor_index_select_time(t.tensor_reshape(v, {B, 1, d, 1}), zeros)
+}
+
+// x [B, S, d] plus the projected speaker embedding at every symbol; x
+// itself for a single-speaker model.
+add_speaker :: proc(m: ^Acoustic_Model, x, speaker: ^t.Tensor, B, S: int) -> ^t.Tensor {
+	if m.cfg.speaker_dim <= 0 {return x}
+	return t.tensor_add(x, spread_time(nn.linear_forward(&m.speaker_proj, speaker), B, S, m.cfg.d_model))
+}
+
+// The decoder blocks over y [B, T, d], with the conditional layer norms of a
+// multi-speaker model.
+decoder_forward :: proc(m: ^Acoustic_Model, y, key_mask, speaker: ^t.Tensor, B, T: int, training: bool) -> ^t.Tensor {
+	y := y
+	d := m.cfg.d_model
+	for &b, i in m.decoder {
+		if m.cfg.speaker_dim <= 0 {
+			y = fft_block_forward(&b, y, key_mask, m.cfg.dropout, training)
+			continue
+		}
+		c := &m.cond[i]
+		cond := [4]^t.Tensor {
+			spread_time(nn.linear_forward(&c.scale1, speaker), B, T, d),
+			spread_time(nn.linear_forward(&c.shift1, speaker), B, T, d),
+			spread_time(nn.linear_forward(&c.scale2, speaker), B, T, d),
+			spread_time(nn.linear_forward(&c.shift2, speaker), B, T, d),
+		}
+		y = fft_block_forward(&b, y, key_mask, m.cfg.dropout, training, cond[:])
+	}
+	return y
 }
 
 predictor_forward :: proc(v: ^Variance_Predictor, x: ^t.Tensor, p: f64, training: bool) -> ^t.Tensor {

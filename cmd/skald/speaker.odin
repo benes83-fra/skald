@@ -9,6 +9,7 @@ import speaker "../../skald/speaker"
 import train "../../skald/train"
 import "core:fmt"
 import "core:math/rand"
+import "core:mem/virtual"
 import "core:os"
 import "core:path/filepath"
 import "core:strconv"
@@ -435,5 +436,153 @@ cmd_spk_similarity :: proc(args: []string) -> int {
 		for v, k in emb[0] {s += v * emb[i + 1][k]}
 		fmt.printfln("%.4f  %s ~ %s", s, files[0], f)
 	}
+	return 0
+}
+
+// The speaker embedding of every utterance of a prepared dataset, for
+// multi-speaker training, into <dataset>/speaker_embeddings.bin. The
+// log-mels come from the speaker feature caches (matched by utterance id),
+// or from the audio files when a cache lacks an utterance and --audio names
+// the folder the dataset's audio paths are relative to.
+cmd_spk_embed :: proc(args: []string) -> int {
+	model := default_speaker_model()
+	cpu_only := false
+	audio_dir := ""
+	dataset := ""
+	caches := make([dynamic]string, context.temp_allocator)
+	for i := 0; i < len(args); i += 1 {
+		value := i + 1 < len(args) ? args[i + 1] : ""
+		switch args[i] {
+		case "--model":
+			model = value
+			i += 1
+		case "--cache":
+			for c in strings.split(value, ",", context.temp_allocator) {append(&caches, c)}
+			i += 1
+		case "--audio":
+			audio_dir = value
+			i += 1
+		case "--cpu":
+			cpu_only = true
+		case:
+			if strings.has_prefix(args[i], "--") || dataset != "" {
+				fmt.eprintfln("skald spk-embed: unexpected argument %q", args[i])
+				return 2
+			}
+			dataset = args[i]
+		}
+	}
+	if dataset == "" {
+		fmt.eprintln("skald spk-embed: name a prepared dataset folder")
+		return 2
+	}
+	if len(caches) == 0 {
+		for name in ([]string{"train-clean-100", "train-clean-360", "dev-clean", "test-clean"}) {
+			if dir := speaker_cache_dir(name); os.is_dir(dir) {append(&caches, dir)}
+		}
+	}
+	ds, dok := data.dataset_open(dataset)
+	if !dok {
+		fmt.eprintfln("skald spk-embed: no prepared dataset in %s", dataset)
+		return 1
+	}
+	defer data.dataset_close(&ds)
+	e, _, ok := speaker.encoder_load(model)
+	if !ok {
+		fmt.eprintfln("skald spk-embed: cannot load %s", model)
+		return 1
+	}
+	defer speaker.encoder_free(&e)
+
+	// where each utterance's log-mel comes from
+	Place :: struct {
+		cache, index: int, // cache -1: the audio file
+	}
+	opened := make([dynamic]speaker.Cache, context.temp_allocator)
+	defer for &c in opened {speaker.cache_close(&c)}
+	by_id := make(map[string]Place, allocator = context.temp_allocator)
+	for dir in caches {
+		c, cok := speaker.cache_open(dir)
+		if !cok {
+			fmt.eprintfln("skald spk-embed: no speaker feature cache in %s", dir)
+			return 1
+		}
+		if c.n_mels != e.cfg.n_mels {
+			fmt.eprintfln("skald spk-embed: the cache %s has %d mel bands, the encoder %d", dir, c.n_mels, e.cfg.n_mels)
+			return 1
+		}
+		append(&opened, c)
+		for u, i in c.utterances {by_id[u.id] = {len(opened) - 1, i}}
+	}
+	places := make([]Place, len(ds.utterances), context.temp_allocator)
+	missing := 0
+	for u, i in ds.utterances {
+		p, found := by_id[u.id]
+		if !found {
+			p = {-1, i}
+			missing += 1
+		}
+		places[i] = p
+	}
+	if missing > 0 && audio_dir == "" {
+		fmt.eprintfln("skald spk-embed: %d of %d utterances are in no cache (%v); give --audio DIR to compute them from the audio files", missing, len(ds.utterances), caches[:])
+		return 1
+	}
+	fmt.printfln("%d utterances: %d from %d caches, %d from the audio files; encoder %s", len(ds.utterances), len(ds.utterances) - missing, len(opened), missing, model)
+
+	on_gpu := open_gpu(cpu_only)
+	defer if on_gpu {
+		gpu.shutdown()
+	}
+	if on_gpu {speaker.encoder_to_device(&e)}
+	E := e.cfg.embed
+	values := make([]f32, len(ds.utterances) * E)
+	defer delete(values)
+	ids := make([]string, len(ds.utterances), context.temp_allocator)
+	scope: t.Graph_Scope
+	defer t.graph_scope_destroy(&scope)
+	// each chunk's temporary memory in an arena of its own, freed after it
+	chunk_mem: virtual.Arena
+	_ = virtual.arena_init_growing(&chunk_mem)
+	defer virtual.arena_destroy(&chunk_mem)
+	outer_temp := context.temp_allocator
+	CHUNK :: 512
+	for lo := 0; lo < len(ds.utterances); lo += CHUNK {
+		context.temp_allocator = virtual.arena_allocator(&chunk_mem)
+		defer context.temp_allocator = outer_temp
+		hi := min(lo + CHUNK, len(ds.utterances))
+		mels := make([]dsp.Mel_Spectrogram, hi - lo, context.temp_allocator)
+		for i in lo ..< hi {
+			u := ds.utterances[i]
+			ids[i] = u.id
+			p := places[i]
+			mok: bool
+			if p.cache >= 0 {
+				mels[i - lo], mok = speaker.cache_mel(&opened[p.cache], p.index, context.temp_allocator)
+			} else {
+				path, _ := filepath.join({audio_dir, u.audio}, context.temp_allocator)
+				mels[i - lo], mok = speaker.utterance_mel_file(path, e.cfg, context.temp_allocator)
+			}
+			if !mok {
+				fmt.eprintfln("skald spk-embed: cannot read the features of %s", u.id)
+				return 1
+			}
+		}
+		emb := speaker.embed_utterances(&e, mels, &scope, allocator = context.temp_allocator)
+		for row, k in emb {
+			for v, j in row {values[(lo + k) * E + j] = f32(v)}
+		}
+		virtual.arena_free_all(&chunk_mem)
+		if hi % (20 * CHUNK) == 0 || hi == len(ds.utterances) {
+			fmt.printfln("%d / %d", hi, len(ds.utterances))
+		}
+	}
+	note := fmt.tprintf("skald-embeddings 1 dim=%d model=%s", E, model)
+	out := data.embeddings_path(dataset, context.temp_allocator)
+	if !data.embeddings_write(out, note, E, ids, values) {
+		fmt.eprintfln("skald spk-embed: cannot write %s", out)
+		return 1
+	}
+	fmt.printfln("wrote %s", out)
 	return 0
 }

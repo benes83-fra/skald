@@ -37,7 +37,9 @@ commands:
   g2p-eval [--model FILE] [--split test|dev] [--cpu]
                                      phoneme and word error rates of a G2P model
   prepare DATASET [options]          prepare a dataset into a feature store
-      DATASET          ljspeech | vctk | libritts-r SUBSET | user DIR SPEAKER
+      DATASET          ljspeech | vctk | libritts-r SUBSET... | user DIR SPEAKER;
+                       several LibriTTS-R subsets make one store, for example
+                       libritts-r train-clean-100 train-clean-360
       --out DIR        output folder (default <data root>/prepared/<name>);
                        a stopped preparation there is resumed
       --threads N      worker threads (default: one per core)
@@ -171,6 +173,8 @@ main :: proc() {
 		code = cmd_spk_eval(args[1:])
 	case "spk-similarity":
 		code = cmd_spk_similarity(args[1:])
+	case "spk-embed":
+		code = cmd_spk_embed(args[1:])
 	case:
 		fmt.eprintfln("skald: unknown command %q", args[0])
 		fmt.eprint(USAGE)
@@ -457,7 +461,7 @@ cmd_prepare :: proc(args: []string) -> int {
 		}
 	}
 	if len(positional) == 0 {
-		fmt.eprintln("skald prepare: name a dataset: ljspeech, vctk, libritts-r SUBSET or user DIR SPEAKER")
+		fmt.eprintln("skald prepare: name a dataset: ljspeech, vctk, libritts-r SUBSET..., or user DIR SPEAKER")
 		return 2
 	}
 
@@ -483,11 +487,19 @@ cmd_prepare :: proc(args: []string) -> int {
 			fmt.eprintln("skald prepare libritts-r: name the subset, for example dev-clean")
 			return 2
 		}
-		src_dir, found = data.libritts_r_dir(positional[1], context.temp_allocator)
-		if found {
-			list, listed = data.list_libritts_r(src_dir)
+		subsets := positional[1:]
+		if len(subsets) == 1 {
+			src_dir, found = data.libritts_r_dir(subsets[0], context.temp_allocator)
+			if found {
+				list, listed = data.list_libritts_r(src_dir)
+			}
+		} else {
+			src_dir, found = data.libritts_r_dir("", context.temp_allocator)
+			if found {
+				list, listed = data.list_libritts_r_subsets(src_dir, subsets)
+			}
 		}
-		name = fmt.tprintf("libritts-r-%s", positional[1])
+		name = fmt.tprintf("libritts-r-%s", strings.join(subsets, "+", context.temp_allocator))
 	case "user":
 		if len(positional) < 3 {
 			fmt.eprintln("skald prepare user: give the folder and the speaker name")
@@ -579,6 +591,7 @@ cmd_tts_train :: proc(args: []string) -> int {
 	dir := train.run_file(root, "runs/acoustic", context.temp_allocator)
 	cfg := acoustic.ACOUSTIC_TRAIN_DEFAULT
 	fresh, cpu_only, reset_pitch := false, false, false
+	init_from := ""
 	for i := 0; i < len(args); i += 1 {
 		value := i + 1 < len(args) ? args[i + 1] : ""
 		switch args[i] {
@@ -587,6 +600,9 @@ cmd_tts_train :: proc(args: []string) -> int {
 			i += 1
 		case "--out":
 			dir = value
+			i += 1
+		case "--init":
+			init_from = value
 			i += 1
 		case "--reset-pitch":
 			reset_pitch = true
@@ -612,6 +628,19 @@ cmd_tts_train :: proc(args: []string) -> int {
 		return 1
 	}
 	defer data.dataset_close(&ds)
+	emb, multi, eok := dataset_embeddings(data_dir)
+	if !eok {
+		fmt.eprintfln("skald tts-train: cannot read %s", data.embeddings_path(data_dir, context.temp_allocator))
+		return 1
+	}
+	defer if multi {
+		data.embeddings_destroy(&emb)
+	}
+	st: acoustic.Speaker_Table
+	if multi {
+		st = acoustic.speaker_table_make(&emb, &ds)
+	}
+	defer acoustic.speaker_table_destroy(&st)
 	if !train.make_run_dir(dir) {
 		fmt.eprintfln("skald tts-train: cannot create %s", dir)
 		return 1
@@ -636,6 +665,14 @@ cmd_tts_train :: proc(args: []string) -> int {
 			return 1
 		}
 		fmt.printfln("resuming %s at step %d", ckpt, start)
+		if m.cfg.speaker_dim != (multi ? emb.dim : 0) {
+			fmt.eprintfln("skald tts-train: the checkpoint takes speaker embeddings of length %d, the dataset has %d", m.cfg.speaker_dim, multi ? emb.dim : 0)
+			acoustic.acoustic_model_free(&m)
+			return 1
+		}
+		if init_from != "" {
+			fmt.println("--init is ignored: the run resumes from its checkpoint")
+		}
 		if reset_pitch {
 			rand.reset(cfg.seed + u64(start))
 			if !acoustic.acoustic_reset_pitch_predictor(&m, &opt) {
@@ -646,10 +683,20 @@ cmd_tts_train :: proc(args: []string) -> int {
 		}
 	} else {
 		rand.reset(cfg.seed)
-		m = acoustic.acoustic_model_new()
-		tr, _ := acoustic.acoustic_split(&ds, cfg, context.temp_allocator)
-		st := data.dataset_stats(&ds, tr[:])
-		m.f0_mean, m.f0_std, m.energy_mean, m.energy_std = st.f0_mean, st.f0_std, st.energy_mean, st.energy_std
+		mcfg := acoustic.ACOUSTIC_BASE
+		mcfg.speaker_dim = multi ? emb.dim : 0
+		m = acoustic.acoustic_model_new(mcfg)
+		if init_from != "" {
+			if !acoustic.acoustic_init_from(&m, init_from) {
+				fmt.eprintfln("skald tts-train: cannot start from %s (a single-speaker model of the same size)", init_from)
+				acoustic.acoustic_model_free(&m)
+				return 1
+			}
+			fmt.printfln("starting from the weights of %s", init_from)
+		}
+		tr, _ := acoustic.acoustic_split(&ds, cfg, context.temp_allocator, st.rows)
+		fs := data.dataset_stats(&ds, tr[:])
+		m.f0_mean, m.f0_std, m.energy_mean, m.energy_std = fs.f0_mean, fs.f0_std, fs.energy_mean, fs.energy_std
 		ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
 		for p in ps {nn.adam_add_param(&opt, p)}
 	}
@@ -659,6 +706,10 @@ cmd_tts_train :: proc(args: []string) -> int {
 		gpu.to_device(ps[:])
 	}
 	fmt.printfln("acoustic model: %d parameters; steps %d to %d; data %s (%d utterances); run folder %s", acoustic.acoustic_parameter_count(&m), start, cfg.steps, data_dir, len(ds.utterances), dir)
+	if multi {
+		tr, _ := acoustic.acoustic_split(&ds, cfg, context.temp_allocator, st.rows)
+		fmt.printfln("multi-speaker: %d speakers, %d training utterances with speaker embeddings (%s)", len(ds.speakers), len(tr), emb.note)
+	}
 	if cfg.max_seconds > 0 {
 		fmt.printfln("session limit: %.2f h", cfg.max_seconds / 3600)
 	}
@@ -668,7 +719,7 @@ cmd_tts_train :: proc(args: []string) -> int {
 		return 1
 	}
 	defer train.run_log_close(&log)
-	r, rok := acoustic.acoustic_train(&m, &opt, &ds, cfg, &log, dir, start)
+	r, rok := acoustic.acoustic_train(&m, &opt, &ds, cfg, &log, dir, start, st)
 	if !rok {
 		fmt.eprintln("skald tts-train: training failed (reading a batch or writing a checkpoint)")
 		return 1
@@ -679,6 +730,18 @@ cmd_tts_train :: proc(args: []string) -> int {
 		fmt.printfln("done at step %d", r.step)
 	}
 	return 0
+}
+
+// The speaker embeddings of a prepared dataset (data.EMBEDDINGS_FILE in its
+// folder), which make training multi-speaker. `found` is false without the
+// file; ok is false if it exists but cannot be read.
+dataset_embeddings :: proc(dir: string) -> (e: data.Embeddings, found, ok: bool) {
+	path := data.embeddings_path(dir, context.temp_allocator)
+	if !os.exists(path) {
+		return {}, false, true
+	}
+	e, ok = data.embeddings_read(path)
+	return e, ok, ok
 }
 
 cmd_tts_fit_pitch :: proc(args: []string) -> int {
@@ -720,6 +783,19 @@ cmd_tts_fit_pitch :: proc(args: []string) -> int {
 		return 1
 	}
 	defer data.dataset_close(&ds)
+	emb, multi, eok := dataset_embeddings(data_dir)
+	if !eok {
+		fmt.eprintfln("skald tts-fit-pitch: cannot read %s", data.embeddings_path(data_dir, context.temp_allocator))
+		return 1
+	}
+	defer if multi {
+		data.embeddings_destroy(&emb)
+	}
+	st: acoustic.Speaker_Table
+	if multi {
+		st = acoustic.speaker_table_make(&emb, &ds)
+	}
+	defer acoustic.speaker_table_destroy(&st)
 	m, step, mok := acoustic.acoustic_load(model)
 	if !mok {
 		fmt.eprintfln("skald tts-fit-pitch: cannot load %s", model)
@@ -735,9 +811,9 @@ cmd_tts_fit_pitch :: proc(args: []string) -> int {
 			ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
 			gpu.to_device(ps[:])
 		}
-		err, eok := acoustic.acoustic_pitch_error(&m, &ds, tcfg)
-		if !eok {
-			fmt.eprintln("skald tts-fit-pitch: no validation utterances")
+		err, perr_ok := acoustic.acoustic_pitch_error(&m, &ds, tcfg, st)
+		if !perr_ok {
+			fmt.eprintln("skald tts-fit-pitch: no validation utterances (or the model and the dataset's speaker embeddings do not fit)")
 			return 1
 		}
 		fmt.printfln("%s (step %d): pitch error %.4f on the validation split", model, step, err)
@@ -782,7 +858,7 @@ cmd_tts_fit_pitch :: proc(args: []string) -> int {
 		return 1
 	}
 	defer train.run_log_close(&log)
-	r, rok := acoustic.acoustic_fit_pitch(&m, &opt, &ds, tcfg, fcfg, &log, out, step)
+	r, rok := acoustic.acoustic_fit_pitch(&m, &opt, &ds, tcfg, fcfg, &log, out, step, st)
 	if !rok {
 		fmt.eprintln("skald tts-fit-pitch: fit failed (reading a batch or writing the model)")
 		return 1
