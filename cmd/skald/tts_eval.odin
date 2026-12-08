@@ -17,8 +17,8 @@ import "core:strings"
 
 // Zero-shot evaluation of a multi-speaker acoustic model on speakers it has
 // not seen (a prepared held-out set, test-clean by default). Each speaker's
-// utterances, in id order, are cut three ways: the first ones, up to at
-// least --ref-seconds of audio, form the reference clip the model is
+// utterances, in id order, are cut three ways: the first ones, joined and
+// cut to --ref-seconds of audio, form the reference clip the model is
 // conditioned on; the next --sentences are synthesised (through the vocoder)
 // and compared with their recordings; the rest form the speaker's
 // enrolment, the mean of their embeddings. The speaker encoder scores
@@ -132,9 +132,8 @@ cmd_tts_zero_shot :: proc(args: []string) -> int {
 
 	// per speaker: reference, test and enrolment utterances
 	Plan :: struct {
-		name:              string,
+		name:             string,
 		ref, test, enrol: []int,
-		ref_seconds:       f64,
 	}
 	plans := make([dynamic]Plan, context.temp_allocator)
 	by_speaker := make([][dynamic]int, len(ds.speakers), context.temp_allocator)
@@ -161,7 +160,7 @@ cmd_tts_zero_shot :: proc(args: []string) -> int {
 			skipped += 1
 			continue
 		}
-		append(&plans, Plan{name = ds.speakers[s], ref = utts[:n_ref], test = test[:], enrol = utts[at:], ref_seconds = secs})
+		append(&plans, Plan{name = ds.speakers[s], ref = utts[:n_ref], test = test[:], enrol = utts[at:]})
 	}
 	if len(plans) < 2 {
 		fmt.eprintfln("skald tts-zero-shot: fewer than two speakers have %.0f s of reference, %d test sentences and 3 more utterances", ref_seconds, sentences)
@@ -221,6 +220,8 @@ cmd_tts_zero_shot :: proc(args: []string) -> int {
 			}
 			append(&clip, ..x)
 		}
+		// exactly --ref-seconds: the end of the last utterance is cut off
+		resize(&clip, min(len(clip), int(ref_seconds * f64(rate))))
 		write_wav(train.run_file(out, fmt.tprintf("%s_reference.wav", p.name), context.temp_allocator), clip[:], rate)
 		mels := make([dynamic]dsp.Mel_Spectrogram, context.temp_allocator)
 		ref_mel, rok := enc_mel(clip[:], rate, enc.cfg)
@@ -285,7 +286,7 @@ cmd_tts_zero_shot :: proc(args: []string) -> int {
 			for v, k in e {enrols[s][k] += v}
 		}
 		normalize(enrols[s])
-		fmt.printfln("%s: reference %.1f s (%d utterances), %d sentences, enrolment %d utterances", p.name, p.ref_seconds, len(p.ref), len(p.test), len(mels))
+		fmt.printfln("%s: reference %.1f s (%d utterances), %d sentences, enrolment %d utterances", p.name, f64(len(clip)) / f64(rate), len(p.ref), len(p.test), len(mels))
 	}
 
 	// scores against every enrolment
