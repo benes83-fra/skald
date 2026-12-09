@@ -1,19 +1,21 @@
 # Audio guide
 
-skald reads, writes and conditions audio in two packages:
+skald reads, writes, records and conditions audio in three packages:
 
 | Package | Contents | Links |
 |---|---|---|
-| `skald/audio` | the `Audio` buffer, WAV reading and writing, downmixing, resampling, loudness, silence trimming and splitting | pure Odin |
+| `skald/audio` | the `Audio` buffer, WAV reading and writing, downmixing, resampling, loudness, silence trimming and splitting, checks of recorded takes | pure Odin |
 | `skald/audio_decode` | FLAC and MP3 decoding | `vendor:miniaudio` |
+| `skald/audio_device` | microphone recording and playback | `vendor:miniaudio` |
 
-Programs that only handle WAV files import `skald/audio` alone and need no C library. `skald/audio_decode` needs miniaudio, which Odin ships prebuilt for Windows; on macOS and Linux build it once with `make -C "$(odin root)/vendor/miniaudio/src"`.
+Programs that only handle WAV files import `skald/audio` alone and need no C library. `skald/audio_decode` and `skald/audio_device` need miniaudio, which Odin ships prebuilt for Windows; on macOS and Linux build it once with `make -C "$(odin root)/vendor/miniaudio/src"`.
 
 Import them by relative path, for example from a top-level folder:
 
 ```odin
 import audio "../skald/audio"
 import audio_decode "../skald/audio_decode"
+import device "../skald/audio_device"
 ```
 
 ## The Audio buffer
@@ -92,6 +94,44 @@ defer delete(parts)
 These reproduce `librosa.effects.trim` and `librosa.effects.split`. The clip is cut into frames of `frame_length` samples every `hop_length` samples (centred, zero-padded at the edges); a frame is silent when its RMS level is more than `top_db` below the loudest frame. Boundaries are therefore multiples of `hop_length`, clamped to the clip. With several channels a frame is non-silent if any channel is.
 
 Silence is relative to the loudest frame, so a clip of all zeros counts as non-silent throughout and is kept whole, as in librosa. Use `peak(a) == 0` to reject such clips. skald computes the frame levels in float64 where librosa uses float32; the two give different boundaries only if a frame's level lies within float32 rounding of the threshold.
+
+## Checking a recorded take
+
+`take_check(samples, rate, limits)` judges one mono take for the recording mode (`skald record`) and returns a `Take_Report`: duration, peak, speech and noise levels, signal-to-noise ratio, clipped samples, the speech span, and a set of problems.
+
+```odin
+r := audio.take_check(samples, 48000)          // TAKE_LIMITS_DEFAULT
+for p in r.problems {fmt.println(audio.TAKE_PROBLEM_TEXT[p])}
+```
+
+- **Levels** come from non-overlapping 20-ms frames: the noise level is the 10th percentile of the frame RMS levels (dBFS), the speech level the 95th percentile, the signal-to-noise ratio their difference. Percentiles interpolate between ranks as `numpy.percentile` does; frame levels are floored at -200 dB.
+- **The speech span** is `trim_range` at 40 dB, the trimming the data preparation applies.
+
+| Problem | When (defaults) |
+|---|---|
+| `Empty` | no samples, or digital silence |
+| `Clipped` | any sample at ±0.999 or beyond |
+| `Too_Quiet` | speech level below -35 dBFS |
+| `Noisy` | signal-to-noise ratio below 25 dB |
+| `No_Speech` | speech span shorter than 0.5 s |
+| `Cut_Start`, `Cut_End` | speech within 50 ms of the start or end of the take |
+
+A take whose noise is within 40 dB of its speech has no silent edges, so it is also reported as cut off at both ends.
+
+## Recording and playback
+
+```odin
+rec, ok := device.recorder_open(48000)        // the default microphone; device_index from list_capture_devices
+defer device.recorder_close(rec)
+device.recorder_start(rec)                    // a new take
+// ... the speaker reads ...
+samples := device.recorder_stop(rec)          // []f64, mono, at the requested rate
+device.play(samples, 48000)                   // returns when played
+```
+
+- miniaudio captures on its own thread into a buffer behind a mutex, as float32 mono at the requested rate (it converts from the device's format). The buffer lives on the heap allocator, which that thread may use.
+- `list_capture_devices` lists the microphones; `skald record --list-devices` prints them.
+- `Backend.Null` uses miniaudio's null device, which captures silence in real time and plays nothing. The tests use it so they run without audio hardware.
 
 ## Datasets
 

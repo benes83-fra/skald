@@ -1,6 +1,6 @@
 package main
 
-import audio "../skald/audio"
+import audio_decode "../skald/audio_decode"
 import data "../skald/data"
 import dsp "../skald/dsp"
 import text "../skald/text"
@@ -213,6 +213,38 @@ libritts_prepare_test :: proc() {
 	fmt.printfln("    %d utterances of %d speakers prepared, %d frames equal to the S2 features; speaker split %d/%d utterances, %d validation speakers", len(ds.utterances), len(ds.speakers), frames, len(tr), len(va), len(val_speakers))
 }
 
+// VCTK 0.92: the listing finds the 44,283 mic1 utterances of 109 speakers
+// that have a transcript (counted by a Python walk of the corpus folders),
+// and the full preparation in <root>/prepared/vctk (skald prepare vctk)
+// accounts for all of them; a sample of its utterances, decoded from the
+// 48 kHz FLAC files, equals the S2 features.
+vctk_prepare_test :: proc() {
+	fmt.println("vctk_prepare_test: VCTK listing and full preparation")
+	dir, found := data.vctk_dir(context.temp_allocator)
+	if !found {
+		check(false, "VCTK 0.92 not found under the data root (see README, Data)")
+		return
+	}
+	list, lok := data.list_vctk(dir)
+	defer data.source_list_destroy(&list)
+	speakers := make(map[string]int, allocator = context.temp_allocator)
+	for src in list.sources {speakers[src.speaker] += 1}
+	check(lok && len(list.sources) == 44283 && len(speakers) == 109, "list_vctk: %d utterances, %d speakers (the corpus has 44,283 and 109)", len(list.sources), len(speakers))
+	pdir, pfound := data.prepared_dir("vctk", context.temp_allocator)
+	pds, pok := data.dataset_open(pdir)
+	if !pfound || !pok {
+		check(false, "no complete preparation in %s (skald prepare vctk)", pdir)
+		return
+	}
+	defer data.dataset_close(&pds)
+	n := len(pds.utterances) + pds.skipped[.Audio] + pds.skipped[.Text]
+	check(n == 44283 && len(pds.utterances) >= 44000, "full preparation: %d prepared, %v left out, %d in all", len(pds.utterances), pds.skipped, n)
+	sample := make([dynamic]int, context.temp_allocator)
+	for i := 0; i < len(pds.utterances); i += 997 {append(&sample, i)}
+	frames := check_stored_features(&pds, dir, sample[:])
+	fmt.printfln("    %d utterances of %d speakers listed; full preparation: %d prepared, %.2f h; %d sampled utterances (%d frames) equal to the S2 features", len(list.sources), len(speakers), len(pds.utterances), data.dataset_hours(&pds), len(sample), frames)
+}
+
 // Recomputes the features of the utterances `indices` from their audio
 // (feature_signal, then dsp.log_mel_spectrogram, frame_energy and pyin) and
 // checks the store holds exactly these values. Returns the frames compared.
@@ -223,8 +255,8 @@ check_stored_features :: proc(ds: ^data.Dataset, src_dir: string, indices: []int
 		u := ds.utterances[i]
 		f, fok := data.read_features(ds, i, context.temp_allocator)
 		path := filepath.join({src_dir, u.audio}, context.temp_allocator) or_else ""
-		a, err := audio.wav_read(path, context.temp_allocator)
-		if !fok || err != .None {
+		a, aok := audio_decode.load(path, context.temp_allocator) // WAV, FLAC or MP3
+		if !fok || !aok {
 			check(false, "%s: cannot read the features or the audio", u.id)
 			continue
 		}

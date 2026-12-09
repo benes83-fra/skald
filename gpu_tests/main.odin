@@ -65,6 +65,8 @@ main :: proc() {
 	gpu_acoustic_parity_test()
 	gpu_acoustic_speaker_parity_test()
 	free_all(context.temp_allocator)
+	gpu_acoustic_adapt_parity_test()
+	free_all(context.temp_allocator)
 	gpu_determinism_test()
 	free_all(context.temp_allocator)
 	gpu_vocoder_parity_test()
@@ -144,6 +146,46 @@ gpu_acoustic_parity_test :: proc() {
 gpu_acoustic_speaker_parity_test :: proc() {
 	fmt.println("gpu_acoustic_speaker_parity_test: multi-speaker acoustic model on the GPU against PyTorch")
 	gpu_acoustic_parity_check(true, common.REF_ACOUSTIC_SPK_DURATIONS[:], common.REF_ACOUSTIC_SPK_LOSSES[:], common.REF_ACOUSTIC_SPK_GRADS[:], common.REF_ACOUSTIC_SPK_TRAIN[:])
+}
+
+// Adaptation (tests/acoustic_test.odin) on the GPU in each mode: gradient
+// norms of the trained parameters and the first 20 training losses to f32
+// precision, frozen parameters unchanged, no op on the CPU fallback.
+gpu_acoustic_adapt_parity_test :: proc() {
+	fmt.println("gpu_acoustic_adapt_parity_test: adaptation (embedding, cln, decoder) on the GPU against PyTorch")
+	Ref :: struct {
+		mode:         acoustic.Adapt_Mode,
+		grads, train: []f64,
+	}
+	refs := [3]Ref {
+		{.Embedding, common.REF_ADAPT_EMBEDDING_GRADS[:], common.REF_ADAPT_EMBEDDING_TRAIN[:]},
+		{.Cond_Norm, common.REF_ADAPT_CLN_GRADS[:], common.REF_ADAPT_CLN_TRAIN[:]},
+		{.Decoder, common.REF_ADAPT_DECODER_GRADS[:], common.REF_ADAPT_DECODER_TRAIN[:]},
+	}
+	for ref in refs {
+		gpu.reset_stats()
+		r := common.acoustic_parity_adapt_run(ref.mode, true, proc(ps: []^t.Tensor) {gpu.to_device(ps)})
+		defer delete(r.grads)
+		st := gpu.stats()
+		fallbacks := 0
+		for op in t.Op {fallbacks += st.forward_fallbacks[op] + st.backward_fallbacks[op]}
+		name := acoustic.ADAPT_MODE_NAMES[ref.mode]
+		dg := 0.0
+		for k := 0; k + 1 < min(len(r.grads), len(ref.grads)); k += 2 {
+			g := ref.grads[k + 1]
+			if g > 1e-12 {
+				dg = max(dg, abs(math.sqrt(r.grads[k + 1]) - math.sqrt(g)) / math.sqrt(g))
+			}
+		}
+		dt := 0.0
+		for v, i in r.train[:20] {dt = max(dt, abs(v - ref.train[i]) / ref.train[i])}
+		check(len(r.grads) == len(ref.grads), "%s: %d gradient values, torch %d", name, len(r.grads), len(ref.grads))
+		check(dg <= 1e-3, "%s: gradient norms differ from torch by %.2e (relative)", name, dg)
+		check(dt <= 1e-4, "%s: first 20 training losses differ from torch by %.2e (relative)", name, dt)
+		check(r.frozen_changed == 0, "%s: %d frozen parameters changed", name, r.frozen_changed)
+		check(fallbacks == 0, "%s: %d ops ran on the CPU fallback", name, fallbacks)
+		fmt.printfln("    %s: gradient norms %.1e, first 20 training losses %.1e (relative to torch); frozen unchanged; %d fallbacks", name, dg, dt, fallbacks)
+	}
 }
 
 @(private = "file")

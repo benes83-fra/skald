@@ -100,10 +100,11 @@ speaker_table_destroy :: proc(st: ^Speaker_Table, allocator := context.allocator
 }
 
 // The speaker embeddings of the utterances `idx` one after the other, for
-// acoustic_batch_make; nil for a single-speaker model.
+// acoustic_batch_make; nil for a single-speaker model and an adapted model
+// (it brings its own voice).
 batch_speakers :: proc(m: ^Acoustic_Model, st: Speaker_Table, idx: []int, allocator := context.allocator) -> []f64 {
 	D := m.cfg.speaker_dim
-	if D <= 0 {return nil}
+	if D <= 0 || m.voice != nil {return nil}
 	out := make([]f64, len(idx) * D, allocator)
 	for u, k in idx {
 		for v, j in data.embedding_row(st.emb, st.rows[u]) {out[k * D + j] = f64(v)}
@@ -112,8 +113,9 @@ batch_speakers :: proc(m: ^Acoustic_Model, st: Speaker_Table, idx: []int, alloca
 }
 
 // Whether the table fits the model: a multi-speaker model needs embeddings
-// of its length; a single-speaker model none.
+// of its length; a single-speaker model none; an adapted model ignores them.
 speaker_table_fits :: proc(m: ^Acoustic_Model, st: Speaker_Table) -> bool {
+	if m.voice != nil {return true}
 	if m.cfg.speaker_dim <= 0 {return st.emb == nil}
 	return st.emb != nil && st.emb.dim == m.cfg.speaker_dim
 }
@@ -293,7 +295,7 @@ Val_Scores :: struct {
 // predictor's error against the targets of the aligner's durations) over `idx`,
 // the alignment plot of idx[0], and MCD-DTW of cfg.eval_synth synthesised
 // utterances against their recordings (the first one written as a WAV).
-@(private = "file")
+@(private)
 validate :: proc(m: ^Acoustic_Model, ds: ^data.Dataset, st: Speaker_Table, idx: []int, bcfg: data.Batch_Config, cfg: Train_Config, w: Loss_Weights, run_dir: string, step: int, scope: ^t.Graph_Scope) -> (v: Val_Scores) {
 	on_device := t.tensor_is_on_device(m.embed.weight)
 	plan := data.epoch_batches(ds, idx, bcfg, 0, context.temp_allocator)

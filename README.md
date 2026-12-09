@@ -57,6 +57,10 @@ skald spk-prepare train-clean-100 train-clean-360 dev-clean test-clean   # speak
 skald spk-train --hours 2                 # train the speaker encoder for one session; run again to continue
 skald spk-eval                            # equal error rates on dev-clean and test-clean
 skald spk-similarity a.wav b.wav          # cosine similarity of two speakers' embeddings
+skald record <folder>                     # recording mode: read prompts aloud, each take checked
+skald prepare user <folder> me            # prepare your recordings (then spk-embed --audio <folder>)
+skald tts-adapt p225 --mode cln           # clone a voice: adapt the multi-speaker model to one speaker
+skald say --model <data root>/runs/adapt/p225_cln/acoustic.bin --vocoder <data root>/runs/vocoder/vocoder.bin "Some text." -o out.wav
 ```
 
 `skald --help` lists the options. Training uses the GPU when one is available.
@@ -72,10 +76,11 @@ Datasets live under one data root: the folder named by the environment variable 
 | LibriTTS-R train-clean-100 (8.1 GB packed, 54 h, 247 speakers), train-clean-360 (29 GB) | CC BY 4.0 | [openslr.org/141](https://www.openslr.org/141/) `train_clean_100.tar.gz`, `train_clean_360.tar.gz` | `<root>/LibriTTS_R/train-clean-100/` and so on |
 | VCTK 0.92 (about 11 GB packed; 110 speakers, 48 kHz FLAC) | CC BY 4.0 | [datashare.ed.ac.uk/handle/10283/3443](https://datashare.ed.ac.uk/handle/10283/3443) `VCTK-Corpus-0.92.zip` | unzipped into `<root>/VCTK-Corpus-0.92/` (holding `txt/` and `wav48_silence_trimmed/`) |
 | CMU Pronouncing Dictionary (3.6 MB) | BSD-style | `cmudict.dict` and `LICENSE` from [cmusphinx/cmudict](https://github.com/cmusphinx/cmudict) (tested with commit 74790861) | `<root>/cmudict/cmudict.dict` |
+| CMU ARCTIC prompt list (77 KB; 1,132 phonetically balanced sentences from out-of-copyright Project Gutenberg texts), for `skald record` | free, from CMU's permissive ARCTIC distribution | `cmuarctic.data` from [festvox.org/cmu_arctic](http://festvox.org/cmu_arctic/) | `<root>/cmu_arctic/cmuarctic.data` |
 
-So far LJSpeech, CMUdict and the LibriTTS-R subsets dev-clean, test-clean, train-clean-100 and train-clean-360 are needed (the vocoder trains on train-clean-100, the speaker encoder on train-clean-100 and train-clean-360); VCTK comes with the work package that uses it. `skald prepare` writes prepared datasets to `<root>/prepared/` (LJSpeech takes about 3 GB there), `skald spk-prepare` writes the speaker encoder's feature caches to `<root>/prepared/speaker/` (about 14 GB for train-clean-100 and train-clean-360), training runs write to `<root>/runs/` (for example `<root>/runs/g2p`).
+LJSpeech, CMUdict, VCTK and the LibriTTS-R subsets dev-clean, test-clean, train-clean-100 and train-clean-360 are needed (the vocoder trains on train-clean-100, the speaker encoder on train-clean-100 and train-clean-360; VCTK's speakers are the cloning benchmark). The VCTK download (`DS_10283_3443.zip`, 11.7 GB) holds `VCTK-Corpus-0.92.zip`, which unpacks into `<root>/VCTK-Corpus-0.92/`. `skald prepare` writes prepared datasets to `<root>/prepared/` (LJSpeech takes about 3 GB there), `skald spk-prepare` writes the speaker encoder's feature caches to `<root>/prepared/speaker/` (about 14 GB for train-clean-100 and train-clean-360), training runs write to `<root>/runs/` (for example `<root>/runs/g2p`).
 
-`data_tests` also reads files derived from the datasets under `<root>/derived/`; `python tools/ref/audio_data_ref.py <root>` and `python tools/ref/dsp_data_ref.py <root>` write them (see the scripts). The preparation tests also need the trained G2P model (`<root>/runs/g2p/g2p.bin`, from `skald g2p-train`) and the full LJSpeech preparation (`skald prepare ljspeech`).
+`data_tests` also reads files derived from the datasets under `<root>/derived/`; `python tools/ref/audio_data_ref.py <root>` and `python tools/ref/dsp_data_ref.py <root>` write them (see the scripts). The preparation tests also need the trained G2P model (`<root>/runs/g2p/g2p.bin`, from `skald g2p-train`) and the full LJSpeech and VCTK preparations (`skald prepare ljspeech`, `skald prepare vctk`).
 
 ## Layout
 
@@ -104,6 +109,8 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `tests` | `resample_test` | the resampler equals `scipy.signal.resample_poly` on 44.1→24, 16→24 and 24→16 kHz and on a 10-sample input (within 1e-12); stereo equals per-channel |
 | `tests` | `loudness_test` | integrated loudness equals pyloudnorm (BS.1770-4) on stereo 24 kHz and mono 44.1 kHz within 1e-9 dB; loudness and peak normalisation hit their targets; short and silent input are handled |
 | `tests` | `trim_test` | silence trimming and splitting give `librosa.effects.trim`/`split`'s intervals at 20, 40 and 60 dB, including an all-zero clip |
+| `tests` | `take_check_test` | the recording mode's take checks on seven generated takes: peak, noise and speech levels and the speech span equal numpy's and `librosa.effects.trim`'s (6e-13), and each take gets the problems it was made with (clipped, too quiet, noisy, cut off, too short); digital silence is empty |
+| `tests` | `audio_device_test` | recording and playback on miniaudio's null backend (no audio hardware needed): two takes of 0.3 s return silence of about the right length; playback returns |
 | `tests` | `fft_test` | complex FFT, inverse FFT, real FFT and inverse real FFT equal `numpy.fft` on lengths 1 to 4096, including primes (within 1e-12 of the largest output) |
 | `tests` | `stft_test` | STFT (reflect and constant padding, short window, uncentred with n_fft 1000), iSTFT at three lengths and frame energy equal librosa's (1e-10 relative); `istft(stft(x))` gives back `x` |
 | `tests` | `mel_test` | Slaney and HTK mel filterbanks and the 100-band log-mel features equal librosa's (float64) |
@@ -118,10 +125,16 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `tests` | `g2p_parity_test` | the G2P transformer equals a PyTorch copy with the same weights: loss (exact), every gradient (4e-14), the first 60 of 150 Adam steps (1e-12) and the greedy decoding afterwards |
 | `tests` | `g2p_resume_test` | training resumed from a checkpoint (with dropout) ends with bit-identical parameters; the model file round-trips |
 | `tests` | `data_pipeline_test` | generated recordings (four sample rates, mono and stereo) are prepared; the stored log-mel, F0 and energy equal the S2 features computed again; a too-short clip and an unknown word are left out with their reason; a preparation stopped after one shard and resumed writes identical files; other settings in the same folder are refused; batches hold every utterance once, masks exactly on the real frames, zero padding |
+| `tests` | `prompts_test` | prompt lists in Festival form (CMU ARCTIC) and as plain sentences parse; malformed and empty lists are refused |
 | `tests` | `data_split_test` | utterance and speaker splits (speakers never on both sides), epoch plans (deterministic, every kept utterance once, within the batch limits, under 10 % padding) |
 | `tests` | `acoustic_align_test` | the alignment prior equals the reference (which matches scipy's beta-binomial); monotonic alignment search gives the reference durations (which equal a brute-force search) |
 | `tests` | `acoustic_parity_test` | the acoustic model equals a PyTorch copy with the same weights: the aligner's durations, every loss term (5e-16), every gradient (8e-14) and 40 Adam steps |
-| `tests` | `acoustic_resume_test` | acoustic training (with dropout) resumed from a checkpoint ends with bit-identical parameters |
+| `tests` | `acoustic_speaker_parity_test` | the multi-speaker model (speaker projection, conditional layer norms) equals the PyTorch copy: losses, every gradient (4e-14), 40 Adam steps |
+| `tests` | `acoustic_adapt_parity_test` | adaptation in each mode (embedding, cln, decoder) equals the PyTorch copy with the same parameters frozen: gradients of the trained parameters (1e-15) and 40 Adam steps; every frozen parameter unchanged |
+| `tests` | `acoustic_resume_test` | acoustic training (with dropout) resumed from a checkpoint ends with bit-identical parameters, single- and multi-speaker |
+| `tests` | `acoustic_warm_start_test` | a multi-speaker model started from a single-speaker model computes exactly what that model computes |
+| `tests` | `acoustic_voice_file_test` | an adapted model computes what the base model computes with its voice as the speaker embedding, synthesises in its voice, and its file round trip (voice included) is exact |
+| `tests` | `acoustic_adapt_test` | adaptation on generated recordings: the speaker split is disjoint and fills the minutes asked for; two runs give identical parameters and saved models; frozen parameters unchanged; the saved model has the lowest dev mel L1 |
 | `tests` | `acoustic_pitch_reset_test` | the pitch predictor reset renews only the pitch predictor and clears only its Adam state |
 | `tests` | `acoustic_pitch_fit_test` | the pitch-fit loss equals the full forward pass's pitch term, and only the pitch predictor gets gradients |
 | `tests` | `acoustic_encoder_symbols_test` | a new base model's encoder output depends on the symbols, not only on the positions |
@@ -137,6 +150,8 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `gpu_tests` | `gpu_mlp_training_test` | the same steps on the GPU agree with torch to 1e-5 (the GPU computes in f32), with no CPU fallback |
 | `gpu_tests` | `gpu_g2p_parity_test` | the G2P parity run on the GPU agrees with torch to f32 precision (loss, gradient norms, the first 30 training losses), with no CPU fallback |
 | `gpu_tests` | `gpu_acoustic_parity_test` | the acoustic parity run on the GPU: the same durations, losses and gradient norms to f32 precision, the first 20 training losses, no CPU fallback |
+| `gpu_tests` | `gpu_acoustic_speaker_parity_test` | the same for the multi-speaker model |
+| `gpu_tests` | `gpu_acoustic_adapt_parity_test` | the adaptation parity runs (three modes) on the GPU: gradient norms and the first 20 training losses to f32 precision, frozen parameters unchanged, no CPU fallback |
 | `gpu_tests` | `gpu_vocoder_parity_test` | the vocoder parity run on the GPU: audio, losses and gradient norms to f32 precision, 10 GAN steps, no CPU fallback; a second run is bitwise identical |
 | `gpu_tests` | `gpu_speaker_parity_test` | the speaker-encoder parity run on the GPU: embeddings, loss and gradient norms to f32 precision, 5 steps, no CPU fallback; a second run is bitwise identical |
 | `data_tests` | `libritts_audio_test` | on three LibriTTS-R dev-clean utterances: WAV samples equal soundfile's; resampling to 16 and 44.1 kHz equals scipy; loudness equals pyloudnorm; trim and split equal librosa |
@@ -145,6 +160,7 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `data_tests` | `cmudict_test` | the real CMUdict loads (over 120,000 words), known words have their pronunciations, the train/dev/test split has its 93/2/5 % shares, and a sentence converts fully |
 | `data_tests` | `ljspeech_prepare_test` | LJSpeech lists 13,100 utterances; preparing the first 48 stores exactly the S2 features of each WAV file, stopped after one shard and resumed gives identical files, batches have exact masks; the full preparation in `<root>/prepared/ljspeech` (`skald prepare ljspeech`) accounts for all 13,100 utterances and a sample of them equals the S2 features |
 | `data_tests` | `libritts_prepare_test` | LibriTTS-R dev-clean lists its utterances and 40 speakers; every 100th utterance is prepared with exactly the S2 features; the speaker split keeps speakers apart |
+| `data_tests` | `vctk_prepare_test` | VCTK lists the 44,283 mic1 utterances with transcripts of 109 speakers (as a Python walk of the folders counts); the full preparation (`skald prepare vctk`) accounts for all of them, and a sample decoded from the 48 kHz FLAC files equals the S2 features |
 | `data_tests` | `speaker_cache_data_test` | the speaker feature cache of LibriTTS-R dev-clean holds all 5,736 utterances of its 40 speakers; on the three utterances of `libritts_audio_test` the encoder's features equal librosa's after `scipy.signal.resample_poly` to 16 kHz (1e-10 relative; stored as float32, 1e-6) |
 
-Reference values come from [tools/ref/mlp_step.py](tools/ref/mlp_step.py), [tools/ref/audio_ref.py](tools/ref/audio_ref.py) (which also writes the WAV fixtures in `tests/data/audio/`), [tools/ref/dsp_ref.py](tools/ref/dsp_ref.py), [tools/ref/g2p_ref.py](tools/ref/g2p_ref.py), [tools/ref/acoustic_ref.py](tools/ref/acoustic_ref.py), [tools/ref/vocoder_ref.py](tools/ref/vocoder_ref.py), [tools/ref/speaker_ref.py](tools/ref/speaker_ref.py), [tools/ref/mel_inverse_ref.py](tools/ref/mel_inverse_ref.py), and, for `data_tests`, [tools/ref/audio_data_ref.py](tools/ref/audio_data_ref.py), [tools/ref/dsp_data_ref.py](tools/ref/dsp_data_ref.py) and [tools/ref/speaker_data_ref.py](tools/ref/speaker_data_ref.py).
+Reference values come from [tools/ref/mlp_step.py](tools/ref/mlp_step.py), [tools/ref/audio_ref.py](tools/ref/audio_ref.py) (which also writes the WAV fixtures in `tests/data/audio/`), [tools/ref/dsp_ref.py](tools/ref/dsp_ref.py), [tools/ref/g2p_ref.py](tools/ref/g2p_ref.py), [tools/ref/acoustic_ref.py](tools/ref/acoustic_ref.py), [tools/ref/take_ref.py](tools/ref/take_ref.py), [tools/ref/vocoder_ref.py](tools/ref/vocoder_ref.py), [tools/ref/speaker_ref.py](tools/ref/speaker_ref.py), [tools/ref/mel_inverse_ref.py](tools/ref/mel_inverse_ref.py), and, for `data_tests`, [tools/ref/audio_data_ref.py](tools/ref/audio_data_ref.py), [tools/ref/dsp_data_ref.py](tools/ref/dsp_data_ref.py) and [tools/ref/speaker_data_ref.py](tools/ref/speaker_data_ref.py).

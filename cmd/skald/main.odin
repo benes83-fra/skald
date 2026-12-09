@@ -50,6 +50,19 @@ commands:
       --model FILE     G2P model for words outside CMUdict
       --fresh          start over even if DIR holds a preparation
   dataset-info DIR                   summary of a prepared dataset
+  record [options] DIR               recording mode: read prompts aloud into DIR
+                                     (<id>.wav and <id>.txt per take, for
+                                     prepare user DIR SPEAKER); each take is
+                                     checked for clipping, level, noise and
+                                     cut-off speech; prompts already recorded
+                                     are skipped, so a session can stop any time
+      --prompts FILE   prompt list: Festival lines ( id "text" ) or one
+                       sentence per line (default <data root>/cmu_arctic/cmuarctic.data)
+      --device N       capture device (default: the system's default)
+      --list-devices   list the capture devices and exit
+      --rate R         sample rate (default 48000)
+      --check          check the takes already in DIR (recorded or imported
+                       .wav/.flac/.mp3 files with a .txt beside them) and exit
   tts-train [options]                train the acoustic model; a checkpoint in
                                      the run folder is resumed
       --data DIR       prepared dataset (default <data root>/prepared/ljspeech);
@@ -92,13 +105,53 @@ commands:
       --speakers N     at most N speakers (default all)
       --out DIR        output (default: zero_shot beside the model)
       --cpu            run on the CPU
+  tts-adapt [options] SPEAKER        clone a voice by adaptation: fine-tune a
+                                     multi-speaker model on one speaker of a
+                                     prepared dataset with speaker embeddings
+                                     (spk-embed); its utterances are split into
+                                     held-out, dev and training sentences
+      --model FILE     base model (default <data root>/runs/acoustic_multi/acoustic.bin)
+      --data DIR       prepared dataset (default <data root>/prepared/vctk)
+      --mode M         what trains: embedding (the voice alone), cln (the voice,
+                       speaker projection and conditional layer norms; default)
+                       or decoder (those and the decoder, mel layer and postnet)
+      --minutes M      training audio (default 10)
+      --test N         held-out sentences (default 20)
+      --dev N          dev sentences, validated every 250 steps; the model with
+                       the lowest dev mel L1 is kept (default 10)
+      --steps N        steps (default by mode: 1000, 1500, 1000)
+      --lr X           learning rate (default by mode: 2e-3, 5e-4, 2e-4)
+      --hours H        stop after H hours
+      --out DIR        output (default <data root>/runs/adapt/<speaker>_<mode>):
+                       acoustic.bin (the adapted model), log.csv, split.tsv
+      --cpu            run on the CPU
+  tts-adapt-eval [options] SPEAKER SPEAKER...
+                                     adaptation against zero-shot on the
+                                     speakers' held-out sentences (the split of
+                                     tts-adapt): S8 similarity to each
+                                     speaker's training audio, MCD-DTW
+      --base FILE      zero-shot model (default <data root>/runs/acoustic_multi/acoustic.bin)
+      --runs DIR       folder of the adapted models <speaker>_<mode>
+                       (default <data root>/runs/adapt)
+      --modes M,...    adapted systems to score (default embedding,cln,decoder)
+      --data DIR       prepared dataset (default <data root>/prepared/vctk)
+      --audio DIR      its audio folder (default <data root>/VCTK-Corpus-0.92)
+      --vocoder FILE   vocoder (default <data root>/runs/vocoder/vocoder.bin)
+      --speaker-model FILE
+                       speaker encoder (default <data root>/runs/speaker/encoder_best.bin)
+      --minutes M, --test N, --dev N
+                       the split, as given to tts-adapt (defaults 10, 20, 10)
+      --out DIR        output (default <data root>/runs/adapt/eval)
+      --cpu            run on the CPU
   say [options] TEXT...              synthesise TEXT to a WAV file
       --model FILE     acoustic model (default <data root>/runs/acoustic/acoustic.bin)
       --vocoder FILE   neural vocoder (vocoder.bin); without it Griffin-Lim
       -o FILE          output (default say.wav)
       --pace X         speaking pace, > 1 slower (default 1)
       --voice FILE,... recordings of the voice to speak in (multi-speaker
-                       models; zero-shot: a 10-s clip of anyone works)
+                       models; zero-shot: a 10-s clip of anyone works); an
+                       adapted model (tts-adapt) speaks in its own voice
+                       without it
       --speaker-model FILE
                        speaker encoder for --voice (default
                        <data root>/runs/speaker/encoder_best.bin)
@@ -217,6 +270,12 @@ main :: proc() {
 		code = cmd_spk_embed(args[1:])
 	case "tts-zero-shot":
 		code = cmd_tts_zero_shot(args[1:])
+	case "record":
+		code = cmd_record(args[1:])
+	case "tts-adapt":
+		code = cmd_tts_adapt(args[1:])
+	case "tts-adapt-eval":
+		code = cmd_tts_adapt_eval(args[1:])
 	case:
 		fmt.eprintfln("skald: unknown command %q", args[0])
 		fmt.eprint(USAGE)
@@ -983,7 +1042,7 @@ cmd_say :: proc(args: []string) -> int {
 		return 1
 	}
 	defer acoustic.acoustic_model_free(&m)
-	if m.cfg.speaker_dim > 0 && len(voices) == 0 {
+	if m.cfg.speaker_dim > 0 && m.voice == nil && len(voices) == 0 {
 		fmt.eprintfln("skald say: %s is a multi-speaker model; give the voice with --voice FILE (a recording of the speaker)", model)
 		return 2
 	}

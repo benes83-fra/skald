@@ -24,6 +24,10 @@ All datasets sit under the data root: the folder named by `SKALD_DATA`, or `data
 
 `ljspeech_dir`, `vctk_dir`, `libritts_r_dir(subset)` and `prepared_dir(name)` give the standard folders under the root.
 
+On Windows the LibriTTS-R and VCTK listers read folders through `FindFirstFileW` (`dir_windows.odin`): `core:os` opens every entry, which over VCTK's 88,000 audio files takes over 25 minutes instead of seconds.
+
+**Prompts for recording.** `read_prompts(path)` reads the sentences of the recording mode (`skald record`) into a `Prompt_List` of ids and texts. A file is either Festival lines, `( arctic_a0001 "Author of the danger trail, Philip Steels, etc." )` as in the CMU ARCTIC list, or one sentence per line, which get the ids `prompt_0001`, `prompt_0002`, and so on. `arctic_prompts_path()` gives `<root>/cmu_arctic/cmuarctic.data`. Each take is saved as `<id>.wav` with `<id>.txt`, the layout `list_user_recordings` reads.
+
 ## Preparing
 
 ```odin

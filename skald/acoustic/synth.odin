@@ -23,10 +23,15 @@ synthesis_destroy :: proc(s: ^Synthesis) {
 // (exp(prediction) - 1, rounded, at least 0; `pace` > 1 speaks slower),
 // predicted pitch and energy, length regulator, decoder and postnet. A
 // multi-speaker model needs `speaker`, a speaker embedding of length
-// cfg.speaker_dim (the voice to speak in). The model may be on the CPU or the
+// cfg.speaker_dim (the voice to speak in); an adapted model speaks in its own
+// voice (m.voice) when `speaker` is nil. The model may be on the CPU or the
 // GPU. False for an empty input or a missing speaker embedding.
 synthesize :: proc(m: ^Acoustic_Model, symbols: []int, pace := 1.0, speaker: []f64 = nil, allocator := context.allocator) -> (out: Synthesis, ok: bool) {
 	S := len(symbols)
+	speaker := speaker
+	if speaker == nil && m.voice != nil {
+		speaker = t.tensor_values(m.voice)[:m.cfg.speaker_dim]
+	}
 	if S == 0 || (m.cfg.speaker_dim > 0 && len(speaker) != m.cfg.speaker_dim) {
 		return {}, false
 	}

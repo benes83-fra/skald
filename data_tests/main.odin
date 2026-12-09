@@ -56,6 +56,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	libritts_prepare_test()
 	free_all(context.temp_allocator)
+	vctk_prepare_test()
+	free_all(context.temp_allocator)
 	speaker_cache_data_test()
 	free_all(context.temp_allocator)
 

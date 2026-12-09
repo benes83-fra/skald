@@ -21,11 +21,19 @@ conditional layer norms in the decoder (scale and shift from linear layers
 of the embedding). The script then prints the REF_ACOUSTIC_SPK_* values (the
 prior and MAS checks are left out).
 
+With --adapt the multi-speaker model is adapted (skald/acoustic/adapt.odin):
+both utterances take one trainable voice of SPK_DIM values (ones [B, 1] times
+the voice), and in each adaptation mode only that mode's parameters train
+(the rest have requires_grad off). The script prints, per mode, the gradients
+of the trained parameters and the total losses of 40 Adam steps over them
+(REF_ADAPT_*).
+
 Run with plain `python` (torch 2.1.0, scipy) and paste the output into
 tests/common/acoustic_parity.odin:
 
     python tools/ref/acoustic_ref.py
     python tools/ref/acoustic_ref.py --speakers
+    python tools/ref/acoustic_ref.py --adapt
 """
 
 import itertools
@@ -50,8 +58,10 @@ F0_MEAN, F0_STD, E_MEAN, E_STD = 180.0, 40.0, 2.0, 1.5
 PITCH_OUTLIER_STD = 4.0  # voiced frames above F0_MEAN + 4 F0_STD are left out of the pitch targets
 W = dict(mel=1.0, postnet=1.0, duration=1.0, pitch=1.0, energy=1.0, forward_sum=1.0, bin=0.5)
 STEPS = 40
-SPEAKERS = "--speakers" in sys.argv
+ADAPT = "--adapt" in sys.argv
+SPEAKERS = "--speakers" in sys.argv or ADAPT
 SPK_DIM = 3
+VOICE = None  # the trainable voice of an adapted model, [1, SPK_DIM]
 
 # the batch: symbol ids and frame counts per utterance
 SYMS = [[8, 20, 1, 31, 45], [12, 1, 60]]
@@ -245,7 +255,7 @@ def forward(P, data):
     k1w, k1b, k2w, k2b = take(4)
     q1w, q1b, q2w, q2b, q3w, q3b = take(6)
     if SPEAKERS:
-        spk = speaker_embeddings()
+        spk = speaker_embeddings() if VOICE is None else torch.ones(B, 1) @ VOICE
         proj_w, proj_b = take(2)
         conds = []
         for _ in range(DEC):
@@ -341,6 +351,9 @@ def fmt(vals):
 
 
 def main():
+    if ADAPT:
+        main_adapt()
+        return
     if SPEAKERS:
         main_speakers()
         return
@@ -412,6 +425,52 @@ def main_speakers():
         losses.append(total.item())
         opt.step()
     print(f"REF_ACOUSTIC_SPK_TRAIN := [?]f64{fmt(losses)}")
+
+
+def adapt_groups():
+    """Index ranges of the parameter list (param_shapes order) per part."""
+    n_block, n_pred = 16, 10
+    at = 1 + n_block * ENC + 3 * n_pred + 2 * 2
+    dec = list(range(at, at + n_block * DEC))
+    at += n_block * DEC
+    out = list(range(at, at + 2 + 2 * PN_LAYERS))  # mel output layer and postnet
+    at += 2 + 2 * PN_LAYERS + 10  # past the aligner
+    spk = list(range(at, at + 2 + 8 * DEC))  # projection and conditional layer norms
+    assert at + 2 + 8 * DEC == len(param_shapes())
+    return {"embedding": [], "cln": spk, "decoder": dec + out + spk}
+
+
+def main_adapt():
+    global VOICE
+    data = batch()
+    for mode, idx in adapt_groups().items():
+        P = make_params()
+        VOICE = torch.tensor([[0.5 * math.cos(0.9 * j + 0.4) for j in range(SPK_DIM)]], requires_grad=True)
+        for k, p in enumerate(P):
+            p.requires_grad_(k in idx)
+        trained = [P[k] for k in idx] + [VOICE]
+        total, _, _ = forward(P, data)
+        total.backward()
+        grads = []
+        for p in trained:
+            grads += [p.grad.sum().item(), (p.grad ** 2).sum().item()]
+        name = mode.upper()
+        print(f"// --adapt {mode}: {len(trained)} trained parameters (the voice last), total loss {total.item()!r}")
+        print(f"REF_ADAPT_{name}_GRADS := [?]f64{fmt(grads)}")
+        P = make_params()
+        VOICE = torch.tensor([[0.5 * math.cos(0.9 * j + 0.4) for j in range(SPK_DIM)]], requires_grad=True)
+        for k, p in enumerate(P):
+            p.requires_grad_(k in idx)
+        trained = [P[k] for k in idx] + [VOICE]
+        opt = torch.optim.Adam(trained, lr=0.01)
+        losses = []
+        for _ in range(STEPS):
+            opt.zero_grad()
+            total, _, _ = forward(P, data)
+            total.backward()
+            losses.append(total.item())
+            opt.step()
+        print(f"REF_ADAPT_{name}_TRAIN := [?]f64{fmt(losses)}")
 
 
 if __name__ == "__main__":

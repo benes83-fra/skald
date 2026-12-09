@@ -52,6 +52,50 @@ acoustic_speaker_parity_test :: proc() {
 	acoustic_parity_check(true, common.REF_ACOUSTIC_SPK_DURATIONS[:], common.REF_ACOUSTIC_SPK_LOSSES[:], common.REF_ACOUSTIC_SPK_GRADS[:], common.REF_ACOUSTIC_SPK_TRAIN[:])
 }
 
+// Adaptation against `acoustic_ref.py --adapt`: in each mode the gradients
+// of the trained parameters (the voice and the mode's layers) and 40 Adam
+// steps over them, with every other parameter frozen and unchanged.
+acoustic_adapt_parity_test :: proc() {
+	fmt.println("acoustic_adapt_parity_test: adaptation (embedding, cln, decoder) against PyTorch (gradients, 40 Adam steps, frozen parameters unchanged)")
+	Ref :: struct {
+		mode:         acoustic.Adapt_Mode,
+		grads, train: []f64,
+	}
+	refs := [3]Ref {
+		{.Embedding, common.REF_ADAPT_EMBEDDING_GRADS[:], common.REF_ADAPT_EMBEDDING_TRAIN[:]},
+		{.Cond_Norm, common.REF_ADAPT_CLN_GRADS[:], common.REF_ADAPT_CLN_TRAIN[:]},
+		{.Decoder, common.REF_ADAPT_DECODER_GRADS[:], common.REF_ADAPT_DECODER_TRAIN[:]},
+	}
+	for ref in refs {
+		r := common.acoustic_parity_adapt_run(ref.mode)
+		defer delete(r.grads)
+		name := acoustic.ADAPT_MODE_NAMES[ref.mode]
+		check(len(r.grads) == len(ref.grads), "%s: %d gradient values, reference %d", name, len(r.grads), len(ref.grads))
+		worst_grad := 0.0
+		for i in 0 ..< min(len(r.grads), len(ref.grads)) {
+			scale := i % 2 == 0 ? max(abs(ref.grads[i]) + math.sqrt(ref.grads[i + 1]), 1e-6) : max(ref.grads[i], 1e-12)
+			d := abs(r.grads[i] - ref.grads[i]) / scale
+			if d > 1e-9 {
+				check(false, "%s: gradient value %d (trained parameter %d): %.15g, torch %.15g", name, i, i / 2, r.grads[i], ref.grads[i])
+			}
+			worst_grad = max(worst_grad, d)
+		}
+		worst_train := 0.0
+		for v, i in r.train {worst_train = max(worst_train, abs(v - ref.train[i]) / abs(ref.train[i]))}
+		check(worst_train < 1e-9, "%s: training losses differ by %.2e (relative)", name, worst_train)
+		check(r.frozen_changed == 0, "%s: %d frozen parameters changed", name, r.frozen_changed)
+		fmt.printfln(
+			"    %s: %d trained parameters, gradients within %.1e, 40 training losses within %.1e (relative), %.4f -> %.4f; frozen unchanged",
+			name,
+			r.trained,
+			worst_grad,
+			worst_train,
+			r.train[0],
+			r.train[len(r.train) - 1],
+		)
+	}
+}
+
 @(private = "file")
 acoustic_parity_check :: proc(speakers: bool, ref_dur: []int, ref_losses, ref_grads, ref_train: []f64) {
 	m := common.acoustic_parity_model(speakers)
@@ -285,6 +329,213 @@ acoustic_warm_start_test :: proc() {
 	defer acoustic.acoustic_model_free(&wrong)
 	check(!acoustic.acoustic_init_from(&wrong, path), "a model of another size was started from the file")
 	fmt.printfln("    losses equal (largest difference %.1e), synthesis equal, other sizes refused", worst)
+}
+
+// An adapted model (with a voice) computes what the multi-speaker model
+// computes with the voice as every utterance's speaker embedding, synthesises
+// in its voice without one, and its file round trip is exact (voice
+// included); a model file without a voice loads without one.
+acoustic_voice_file_test :: proc() {
+	fmt.println("acoustic_voice_file_test: an adapted model speaks in its voice, and its file keeps it")
+	tmp, terr := os.make_directory_temp("", "skald_acoustic_test_*", context.allocator)
+	if terr != nil {
+		check(false, "cannot create a temporary folder")
+		return
+	}
+	defer {
+		os.remove_all(tmp)
+		delete(tmp)
+	}
+	base := common.acoustic_parity_model(true)
+	defer acoustic.acoustic_model_free(&base)
+	voice := common.acoustic_parity_voice(context.temp_allocator)
+	adapted := common.acoustic_parity_model(true)
+	defer acoustic.acoustic_model_free(&adapted)
+	check(acoustic.acoustic_set_voice(&adapted, voice), "acoustic_set_voice failed")
+	check(!acoustic.acoustic_set_voice(&adapted, voice[:2]), "a voice of the wrong length was accepted")
+
+	losses :: proc(m: ^acoustic.Acoustic_Model, speakers: []f64) -> (out: [8]f64) {
+		db := common.acoustic_parity_batch(context.temp_allocator)
+		ab := acoustic.acoustic_batch_make(&db, m.cfg, false, speakers)
+		defer acoustic.acoustic_batch_free(&ab)
+		scope: t.Graph_Scope
+		defer t.graph_scope_destroy(&scope)
+		t.graph_begin(&scope, no_grad = true)
+		L := acoustic.acoustic_forward(m, &ab, common.ACOUSTIC_PARITY_WEIGHTS, false, &scope, context.temp_allocator)
+		terms := [8]^t.Tensor{L.mel, L.postnet, L.duration, L.pitch, L.energy, L.forward_sum, L.bin, L.total}
+		for x, i in terms {out[i] = t.tensor_item(x)}
+		t.graph_end(&scope)
+		return
+	}
+	both := make([]f64, 2 * len(voice), context.temp_allocator)
+	copy(both, voice)
+	copy(both[len(voice):], voice)
+	want := losses(&base, both)
+	got := losses(&adapted, nil)
+	worst := 0.0
+	for v, i in want {worst = max(worst, abs(got[i] - v))}
+	check(worst == 0, "the adapted model's losses differ from the base model with its voice by %.2e", worst)
+
+	syms := []int{8, 20, 1, 31, 45}
+	a, aok := acoustic.synthesize(&base, syms, speaker = voice, allocator = context.temp_allocator)
+	b, bok := acoustic.synthesize(&adapted, syms, allocator = context.temp_allocator)
+	same_syn := aok && bok && len(a.mel.data) == len(b.mel.data)
+	if same_syn {for v, i in a.mel.data {same_syn &&= v == b.mel.data[i]}}
+	check(same_syn, "the adapted model does not synthesise in its voice")
+
+	path := filepath.join({tmp, "adapted.bin"}, context.temp_allocator) or_else ""
+	base_path := filepath.join({tmp, "base.bin"}, context.temp_allocator) or_else ""
+	check(acoustic.acoustic_save(&adapted, path, nil, 42), "cannot save the adapted model")
+	check(acoustic.acoustic_save(&base, base_path), "cannot save the base model")
+	info, iok := acoustic.acoustic_file_info(path)
+	binfo, bok2 := acoustic.acoustic_file_info(base_path)
+	check(iok && info.voice && info.step == 42 && bok2 && !binfo.voice, "file info: adapted ok %v voice %v step %d; base ok %v voice %v", iok, info.voice, info.step, bok2, binfo.voice)
+	loaded, _, lok := acoustic.acoustic_load(path)
+	defer acoustic.acoustic_model_free(&loaded)
+	loaded_base, _, lbok := acoustic.acoustic_load(base_path)
+	defer acoustic.acoustic_model_free(&loaded_base)
+	differ := -1
+	if lok {
+		pa := acoustic.acoustic_parameters(&adapted, context.temp_allocator)
+		pl := acoustic.acoustic_parameters(&loaded, context.temp_allocator)
+		differ = len(pa) == len(pl) ? 0 : -1
+		if differ == 0 {
+			for p, i in pa {for v, j in p.data.data {differ += v != pl[i].data.data[j] ? 1 : 0}}
+		}
+	}
+	check(differ == 0, "the loaded adapted model differs (%d values; -1: not loaded or other parameter count)", differ)
+	check(lbok && loaded_base.voice == nil, "the base model loaded with a voice")
+	check(!acoustic.acoustic_init_from(&adapted, base_path), "an adapted model was warm-started")
+	fmt.printfln("    losses equal to the base model with the voice (largest difference %.1e), synthesis equal, file round trip exact", worst)
+}
+
+// Adaptation on the generated recordings: the speaker split is disjoint and
+// fills the requested minutes; two runs give identical parameters and saved
+// models; frozen parameters stay unchanged; the saved model is the one with
+// the lowest dev mel L1 and loads with its voice.
+acoustic_adapt_test :: proc() {
+	fmt.println("acoustic_adapt_test: adaptation on generated recordings is reproducible and trains only its parameters")
+	tmp, terr := os.make_directory_temp("", "skald_acoustic_test_*", context.allocator)
+	if terr != nil {
+		check(false, "cannot create a temporary folder")
+		return
+	}
+	defer {
+		os.remove_all(tmp)
+		delete(tmp)
+	}
+	src := filepath.join({tmp, "src"}, context.temp_allocator) or_else ""
+	prep := filepath.join({tmp, "prep"}, context.temp_allocator) or_else ""
+	os.make_directory(src)
+	if !write_recordings(src) {
+		check(false, "cannot write the generated recordings")
+		return
+	}
+	lex, _ := text.parse_cmudict(DATA_TEST_LEXICON)
+	defer text.lexicon_destroy(&lex)
+	_, pok := data.prepare_user_recordings(src, "tester", prep, text.Frontend{lexicon = &lex})
+	ds, dok := data.dataset_open(prep)
+	check(pok && dok, "preparing the generated recordings failed")
+	if !dok {return}
+	defer data.dataset_close(&ds)
+
+	tr, dev, test, sok := acoustic.adapt_split(&ds, "tester", 1, 1, 100, context.temp_allocator)
+	check(sok && len(test) == 1 && len(dev) == 1 && len(tr) == len(ds.utterances) - 2, "split of %d utterances: ok %v, train %d, dev %d, test %d", len(ds.utterances), sok, len(tr), len(dev), len(test))
+	seen := make(map[int]int, context.temp_allocator)
+	for i in tr {seen[i] += 1}
+	for i in dev {seen[i] += 1}
+	for i in test {seen[i] += 1}
+	disjoint := true
+	for _, n in seen {disjoint &&= n == 1}
+	check(disjoint, "the adaptation split overlaps")
+	one, _, _, _ := acoustic.adapt_split(&ds, "tester", 1, 1, 0.001, context.temp_allocator)
+	check(len(one) == 1 && len(tr) > 0 && one[0] == tr[0], "a split of 0.001 minutes should hold the first training utterance alone, holds %d", len(one))
+	_, _, _, nok := acoustic.adapt_split(&ds, "nobody", 1, 1, 10, context.temp_allocator)
+	check(!nok, "a split of a missing speaker succeeded")
+	if !sok {return}
+
+	cfg := common.ACOUSTIC_TINY
+	cfg.n_mels = 100
+	cfg.speaker_dim = 4
+	cfg.dropout, cfg.pred_dropout, cfg.postnet_dropout = 0.1, 0.1, 0.1
+	acfg := acoustic.adapt_default(.Cond_Norm)
+	acfg.steps = 4
+	acfg.eval_every = 2
+	acfg.eval_synth = 1
+	acfg.max_frames = 400
+	acfg.max_size = 2
+	acfg.warmup_steps = 1
+	prev := t.set_dropout_masks(.Counter)
+	defer t.set_dropout_masks(prev)
+
+	Run :: struct {
+		params, saved: [dynamic]f64,
+		frozen_changed: int,
+		result:         acoustic.Adapt_Result,
+		saved_voice:    bool,
+	}
+	run :: proc(cfg: acoustic.Acoustic_Config, acfg: acoustic.Adapt_Config, ds: ^data.Dataset, tr, dev: []int, dir: string) -> (r: Run) {
+		rand.reset(3)
+		m := acoustic.acoustic_model_new(cfg)
+		defer acoustic.acoustic_model_free(&m)
+		m.f0_mean, m.f0_std, m.energy_mean, m.energy_std = 150, 30, 20, 10
+		// speaker layers away from their neutral start, as after training
+		for &c in m.cond {
+			for &v, j in c.scale1.weights.data.data {v = 0.1 * math.sin(f64(j))}
+		}
+		check(acoustic.acoustic_set_voice(&m, []f64{0.5, -0.5, 0.5, 0.5}), "acoustic_set_voice failed")
+		opt := nn.adam_new(acfg.learning_rate, 0.9, 0.98, 1e-9)
+		defer nn.adam_free(&opt)
+		check(acoustic.acoustic_adapt_setup(&m, &opt, acfg.mode), "acoustic_adapt_setup failed")
+		ps := acoustic.acoustic_parameters(&m, context.temp_allocator)
+		before := make([dynamic]f64, context.temp_allocator)
+		for p in ps {append(&before, ..p.data.data)}
+		os.make_directory(dir)
+		log, _ := train.run_log_open(dir, acoustic.ADAPT_LOG_COLUMNS, quiet = true)
+		defer train.run_log_close(&log)
+		out := filepath.join({dir, "acoustic.bin"}, context.temp_allocator) or_else ""
+		ok: bool
+		r.result, ok = acoustic.acoustic_adapt(&m, &opt, ds, tr, dev, acfg, &log, dir, out)
+		check(ok && r.result.steps == acfg.steps, "acoustic_adapt failed (ok %v, %d steps)", ok, r.result.steps)
+		at := 0
+		for p in ps {
+			if !p.requires_grad {
+				for v, j in p.data.data {
+					if v != before[at + j] {
+						r.frozen_changed += 1
+						break
+					}
+				}
+			}
+			at += len(p.data.data)
+			append(&r.params, ..p.data.data)
+		}
+		saved, _, sok := acoustic.acoustic_load(out)
+		defer acoustic.acoustic_model_free(&saved)
+		r.saved_voice = sok && saved.voice != nil
+		if sok {
+			for p in acoustic.acoustic_parameters(&saved, context.temp_allocator) {append(&r.saved, ..p.data.data)}
+		}
+		return
+	}
+	a := run(cfg, acfg, &ds, tr, dev, filepath.join({tmp, "a"}, context.temp_allocator) or_else "")
+	defer delete(a.params)
+	defer delete(a.saved)
+	b := run(cfg, acfg, &ds, tr, dev, filepath.join({tmp, "b"}, context.temp_allocator) or_else "")
+	defer delete(b.params)
+	defer delete(b.saved)
+	differ := len(a.params) == len(b.params) && len(a.saved) == len(b.saved) ? 0 : -1
+	if differ == 0 {
+		for v, i in a.params {differ += v != b.params[i] ? 1 : 0}
+		for v, i in a.saved {differ += v != b.saved[i] ? 1 : 0}
+	}
+	check(differ == 0, "two adaptation runs differ in %d values (-1: in size)", differ)
+	check(a.frozen_changed == 0, "%d frozen parameters changed", a.frozen_changed)
+	check(a.saved_voice, "the saved adapted model does not load with its voice")
+	r := a.result
+	best_ok := r.best_dev_mel > 0 && r.best_dev_mel <= r.start_dev_mel && (r.best_step == 0 || r.best_step == 2 || r.best_step == 4)
+	check(best_ok, "best dev mel %.4f at step %d, start %.4f", r.best_dev_mel, r.best_step, r.start_dev_mel)
+	fmt.printfln("    split %d/%d/%d; 4 steps twice: identical (%d values differ); frozen unchanged; dev mel %.4f -> best %.4f at step %d", len(tr), len(dev), len(test), differ, r.start_dev_mel, r.best_dev_mel, r.best_step)
 }
 
 // Resetting the pitch predictor gives it new random weights (the same for

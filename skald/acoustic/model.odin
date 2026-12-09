@@ -18,9 +18,14 @@ model computes exactly what the same model without speakers computes (and a
 model started from a trained single-speaker model, acoustic_init_from,
 starts as that model). They still learn: their weight gradients are the
 speaker embedding times the gradient of their output.
+
+An adapted model (acoustic_set_voice, adapt.odin) is a multi-speaker model
+fine-tuned on one target speaker: it holds that speaker's embedding as a
+trainable parameter, m.voice, and uses it for every utterance.
 */
 package acoustic
 
+import l "../../wotan/wotan/linalg"
 import nn "../../wotan/wotan/nn"
 import t "../../wotan/wotan/tensor"
 import text "../text"
@@ -119,6 +124,10 @@ Acoustic_Model :: struct {
 	aligner:      Aligner,
 	speaker_proj: nn.LinearLayer, // speaker_dim -> d (multi-speaker only)
 	cond:         []Cond_Norm, // one per decoder block (multi-speaker only)
+	// The voice of an adapted model (acoustic_set_voice), [1, speaker_dim]: a
+	// trainable speaker embedding used for every utterance in place of the
+	// embedding a batch or synthesize brings; nil for a base model.
+	voice:        ^t.Tensor,
 	// normalisation of the pitch and energy targets (training set statistics)
 	f0_mean, f0_std:         f64,
 	energy_mean, energy_std: f64,
@@ -312,13 +321,36 @@ acoustic_parameters :: proc(m: ^Acoustic_Model, allocator := context.allocator) 
 			lin(&ps, &c.shift2)
 		}
 	}
+	if m.voice != nil {
+		append(&ps, m.voice)
+	}
 	return ps
 }
 
-// The parameters a multi-speaker model adds (the tail of acoustic_parameters).
+// The parameters a multi-speaker model adds (the tail of acoustic_parameters,
+// without the voice of an adapted model).
 speaker_parameter_count :: proc(m: ^Acoustic_Model) -> int {
 	if m.cfg.speaker_dim <= 0 {return 0}
 	return 2 + 8 * len(m.cond)
+}
+
+// Makes `m` an adapted model speaking in the voice `v` (a speaker embedding of
+// length cfg.speaker_dim, for example the mean embedding of the target
+// speaker's recordings): m.voice is created, or overwritten, as a trainable
+// parameter holding `v`. The model must be multi-speaker and on the host.
+acoustic_set_voice :: proc(m: ^Acoustic_Model, v: []f64) -> bool {
+	D := m.cfg.speaker_dim
+	if D <= 0 || len(v) != D {
+		return false
+	}
+	if m.voice == nil {
+		m.voice = t.tensor_new(l.matrix_new(f64, 1, D), true)
+		m.voice.shape = {1, D, 1, 1}
+	} else if t.tensor_is_on_device(m.voice) {
+		return false
+	}
+	copy(m.voice.data.data, v)
+	return true
 }
 
 acoustic_parameter_count :: proc(m: ^Acoustic_Model) -> int {

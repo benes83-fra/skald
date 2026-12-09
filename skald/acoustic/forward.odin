@@ -32,7 +32,8 @@ Acoustic_Batch :: struct {
 
 // Builds the tensors of a batch (moved to the device when `on_device`). A
 // multi-speaker model (cfg.speaker_dim > 0) needs `speakers`, the speaker
-// embedding of each utterance one after the other [B · speaker_dim].
+// embedding of each utterance one after the other [B · speaker_dim], unless
+// it is an adapted model (m.voice), which brings its own.
 acoustic_batch_make :: proc(b: ^data.Batch, cfg: Acoustic_Config, on_device: bool, speakers: []f64 = nil) -> Acoustic_Batch {
 	B, S, T, M := b.size, b.n_symbols, b.frames, b.n_mels
 	ab := Acoustic_Batch {
@@ -85,7 +86,7 @@ acoustic_batch_make :: proc(b: ^data.Batch, cfg: Acoustic_Config, on_device: boo
 		ab.mel_rows[k] = make([]int, tk)
 		for i in 0 ..< tk {ab.mel_rows[k][i] = k * T + i}
 	}
-	if cfg.speaker_dim > 0 {
+	if cfg.speaker_dim > 0 && speakers != nil {
 		assert(len(speakers) == B * cfg.speaker_dim, "acoustic_batch_make: a multi-speaker model needs a speaker embedding per utterance")
 		ab.speaker = konst(&ab, speakers, {B, cfg.speaker_dim, 1, 1}, B, cfg.speaker_dim)
 	}
@@ -182,11 +183,12 @@ acoustic_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, w: Loss_Weight
 	cfg := m.cfg
 	emb := nn.embedding_layer_forward(&m.embed, ab.ids) // [B, S, d]
 	dur_target, pitch_target, energy_target := align_and_targets(m, ab, emb, true, w.bin > 0, &out, allocator)
+	spk := batch_speaker(m, ab)
 
 	// encoder and variance adaptor
 	x := nn.positional_encoding_forward(&m.pos, emb)
 	for &b in m.encoder {x = fft_block_forward(&b, x, ab.src_key_mask, cfg.dropout, training)}
-	x = add_speaker(m, x, ab.speaker, ab.B, ab.S)
+	x = add_speaker(m, x, spk, ab.B, ab.S)
 	dur_pred := predictor_forward(&m.duration, x, cfg.pred_dropout, training)
 	pitch_pred := predictor_forward(&m.pitch, x, cfg.pred_dropout, training)
 	x = t.tensor_add(x, nn.conv1d_layer_forward(&m.pitch_embed, pitch_target))
@@ -196,7 +198,7 @@ acoustic_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, w: Loss_Weight
 	// length regulator, decoder, postnet
 	y, _ := t.tensor_length_regulate(x, out.durations, ab.T, allocator = t.graph_allocator(scope))
 	y = nn.positional_encoding_forward(&m.pos, y)
-	y = decoder_forward(m, y, ab.mel_key_mask, ab.speaker, ab.B, ab.T, training)
+	y = decoder_forward(m, y, ab.mel_key_mask, spk, ab.B, ab.T, training)
 	mel := t.tensor_reshape(nn.linear_forward(&m.mel_out, y), ab.mel.shape)
 	post := postnet_forward(m, mel, training)
 
@@ -232,7 +234,7 @@ pitch_fit_forward :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch, training: boo
 	_, pitch_target, _ := align_and_targets(m, ab, emb, false, false, &out, allocator)
 	x := nn.positional_encoding_forward(&m.pos, emb)
 	for &b in m.encoder {x = fft_block_forward(&b, x, ab.src_key_mask, cfg.dropout, false)}
-	x = t.tensor_detach(add_speaker(m, x, ab.speaker, ab.B, ab.S))
+	x = t.tensor_detach(add_speaker(m, x, batch_speaker(m, ab), ab.B, ab.S))
 	pred := predictor_forward(&m.pitch, x, cfg.pred_dropout, training)
 	d := t.tensor_sub(t.tensor_reshape(pred, pitch_target.shape), pitch_target)
 	return t.tensor_masked_mean(t.tensor_mul(d, d), ab.src_mask)
@@ -369,6 +371,23 @@ fft_block_forward :: proc(b: ^FFT_Block, x, key_mask: ^t.Tensor, p: f64, trainin
 spread_time :: proc(v: ^t.Tensor, B, T, d: int) -> ^t.Tensor {
 	zeros := make([]int, T, context.temp_allocator)
 	return t.tensor_index_select_time(t.tensor_reshape(v, {B, 1, d, 1}), zeros)
+}
+
+// The speaker embeddings of a batch's utterances [B, speaker_dim]: for an
+// adapted model its voice in every row (ones [B, 1] times the voice, so the
+// voice gets the gradient of all rows), else the batch's embeddings; nil for
+// a single-speaker model. Call inside a graph scope.
+batch_speaker :: proc(m: ^Acoustic_Model, ab: ^Acoustic_Batch) -> ^t.Tensor {
+	if m.cfg.speaker_dim <= 0 {return nil}
+	if m.voice == nil {
+		assert(ab.speaker != nil, "acoustic: a multi-speaker model needs the speaker embeddings of the batch")
+		return ab.speaker
+	}
+	ones := make([]f64, ab.B, context.temp_allocator)
+	for &v in ones {v = 1}
+	o := konst(ab, ones, {ab.B, 1, 1, 1}, ab.B, 1)
+	if t.tensor_is_on_device(m.voice) {gpu.to_device(o)}
+	return t.tensor_matmul(o, m.voice)
 }
 
 // x [B, S, d] plus the projected speaker embedding at every symbol; x

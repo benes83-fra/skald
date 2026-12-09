@@ -75,35 +75,31 @@ list_ljspeech :: proc(dir: string) -> (l: Source_List, ok: bool) {
 // out.
 list_vctk :: proc(dir: string, mic := "mic1") -> (l: Source_List, ok: bool) {
 	wav_root, _ := filepath.join({dir, "wav48_silence_trimmed"}, context.temp_allocator)
-	speakers, err := os.read_all_directory_by_path(wav_root, context.temp_allocator)
-	if err != nil {
+	if !os.is_dir(wav_root) {
 		return {}, false
 	}
-	defer os.file_info_slice_delete(speakers, context.temp_allocator)
 	l.dir = strings.clone(dir)
 	suffix := strings.concatenate({"_", mic, ".flac"}, context.temp_allocator)
-	for sp in speakers {
-		if sp.type != .Directory {
+	// dir_entries, not core:os: VCTK has 88,000 audio files (see dir_windows.odin)
+	for sp in dir_entries(wav_root, context.temp_allocator) {
+		if !sp.is_dir {
 			continue
 		}
-		files, ferr := os.read_all_directory_by_path(sp.fullpath, context.temp_allocator)
-		if ferr != nil {
-			continue
-		}
-		defer os.file_info_slice_delete(files, context.temp_allocator)
-		for f in files {
-			if !strings.has_suffix(f.name, suffix) {
+		speaker := filepath.base(sp.path)
+		for f in dir_entries(sp.path, context.temp_allocator) {
+			name := filepath.base(f.path)
+			if f.is_dir || !strings.has_suffix(name, suffix) {
 				continue
 			}
-			id := f.name[:len(f.name) - len(suffix)]
-			txt_rel := strings.concatenate({"txt/", sp.name, "/", id, ".txt"}, context.temp_allocator)
+			id := name[:len(name) - len(suffix)]
+			txt_rel := strings.concatenate({"txt/", speaker, "/", id, ".txt"}, context.temp_allocator)
 			txt_path, _ := filepath.join({dir, txt_rel}, context.temp_allocator)
 			text, terr := os.read_entire_file(txt_path, context.temp_allocator)
 			if terr != nil {
 				continue
 			}
-			audio_rel := strings.concatenate({"wav48_silence_trimmed/", sp.name, "/", f.name}, context.temp_allocator)
-			append(&l.sources, Source{id = own(&l, id), speaker = own(&l, sp.name), audio = own(&l, audio_rel), text = own(&l, strings.trim_space(string(text)))})
+			audio_rel := strings.concatenate({"wav48_silence_trimmed/", speaker, "/", name}, context.temp_allocator)
+			append(&l.sources, Source{id = own(&l, id), speaker = own(&l, speaker), audio = own(&l, audio_rel), text = own(&l, strings.trim_space(string(text)))})
 		}
 	}
 	sort_sources(&l)

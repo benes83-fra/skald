@@ -10,21 +10,23 @@ import "core:strings"
 // (nn.save_parameters): the parameters in acoustic_parameters order, the
 // Adam state for checkpoints, and as metadata one line of text with the
 // format name, the configuration, the pitch and energy statistics and the
-// training step:
+// training step, and whether the model is adapted (has a voice, stored as the
+// last parameter):
 //
-//     skald-acoustic 2 d_model=256 heads=2 ... speaker_dim=256 f0_mean=211.4 ... step=120000
+//     skald-acoustic 3 d_model=256 heads=2 ... speaker_dim=256 f0_mean=211.4 ... step=120000 voice=0
 //
-// Version 1 files (single-speaker models) have no speaker_dim and still load.
+// Older files still load: version 1 (single-speaker models) has no
+// speaker_dim, version 2 no voice.
 
 ACOUSTIC_FILE_MAGIC :: "skald-acoustic"
-ACOUSTIC_FILE_VERSION :: 2
+ACOUSTIC_FILE_VERSION :: 3
 
 // Saves the model (and with `opt` its Adam state, for resuming) with the
 // training step reached, through a temporary file and a rename.
 acoustic_save :: proc(m: ^Acoustic_Model, path: string, opt: ^nn.Adam = nil, step := 0) -> bool {
 	c := m.cfg
 	meta := fmt.tprintf(
-		"%s %d d_model=%d heads=%d d_ff=%d ff_kernel=%d enc_layers=%d dec_layers=%d pred_filter=%d pred_kernel=%d postnet_layers=%d postnet_channels=%d postnet_kernel=%d n_mels=%d align_channels=%d dropout=%v pred_dropout=%v postnet_dropout=%v align_temperature=%v speaker_dim=%d f0_mean=%v f0_std=%v energy_mean=%v energy_std=%v step=%d",
+		"%s %d d_model=%d heads=%d d_ff=%d ff_kernel=%d enc_layers=%d dec_layers=%d pred_filter=%d pred_kernel=%d postnet_layers=%d postnet_channels=%d postnet_kernel=%d n_mels=%d align_channels=%d dropout=%v pred_dropout=%v postnet_dropout=%v align_temperature=%v speaker_dim=%d f0_mean=%v f0_std=%v energy_mean=%v energy_std=%v step=%d voice=%d",
 		ACOUSTIC_FILE_MAGIC,
 		ACOUSTIC_FILE_VERSION,
 		c.d_model,
@@ -50,6 +52,7 @@ acoustic_save :: proc(m: ^Acoustic_Model, path: string, opt: ^nn.Adam = nil, ste
 		m.energy_mean,
 		m.energy_std,
 		step,
+		m.voice != nil ? 1 : 0,
 	)
 	ps := acoustic_parameters(m, context.temp_allocator)
 	defer delete(ps)
@@ -65,6 +68,7 @@ Acoustic_File_Info :: struct {
 	cfg:                                      Acoustic_Config,
 	f0_mean, f0_std, energy_mean, energy_std: f64,
 	step:                                     int,
+	voice:                                    bool, // an adapted model
 }
 
 acoustic_file_info :: proc(path: string) -> (info: Acoustic_File_Info, ok: bool) {
@@ -73,10 +77,14 @@ acoustic_file_info :: proc(path: string) -> (info: Acoustic_File_Info, ok: bool)
 		return {}, false
 	}
 	fields := strings.fields(string(meta), context.temp_allocator)
-	if len(fields) < 2 || fields[0] != ACOUSTIC_FILE_MAGIC || (fields[1] != "1" && fields[1] != "2") {
+	if len(fields) < 2 || fields[0] != ACOUSTIC_FILE_MAGIC {
 		return {}, false
 	}
-	version := fields[1] == "1" ? 1 : 2
+	version, vok := strconv.parse_int(fields[1])
+	if !vok || version < 1 || version > ACOUSTIC_FILE_VERSION {
+		return {}, false
+	}
+	voice := 0
 	c := &info.cfg
 	Key_Int :: struct {key: string, p: ^int}
 	Key_F64 :: struct {key: string, p: ^f64}
@@ -95,7 +103,8 @@ acoustic_file_info :: proc(path: string) -> (info: Acoustic_File_Info, ok: bool)
 		{"n_mels", &c.n_mels},
 		{"align_channels", &c.align_channels},
 		{"step", &info.step},
-		{"speaker_dim", &c.speaker_dim}, // last: not in version 1
+		{"speaker_dim", &c.speaker_dim}, // not in version 1
+		{"voice", &voice}, // last: not in versions 1 and 2
 	}
 	floats := [?]Key_F64 {
 		{"dropout", &c.dropout},
@@ -132,8 +141,9 @@ acoustic_file_info :: proc(path: string) -> (info: Acoustic_File_Info, ok: bool)
 			}
 		}
 	}
-	want := len(ints) + len(floats) - (version == 1 ? 1 : 0)
-	ok = seen == want && c.speaker_dim >= 0 && c.d_model > 0 && c.heads > 0 && c.d_model % c.heads == 0 && c.n_mels > 0 && info.f0_std > 0 && info.energy_std > 0
+	want := len(ints) + len(floats) - (version == 1 ? 2 : version == 2 ? 1 : 0)
+	info.voice = voice == 1
+	ok = seen == want && (voice == 0 || voice == 1) && (!info.voice || c.speaker_dim > 0) && c.speaker_dim >= 0 && c.d_model > 0 && c.heads > 0 && c.d_model % c.heads == 0 && c.n_mels > 0 && info.f0_std > 0 && info.energy_std > 0
 	return info, ok
 }
 
@@ -148,6 +158,9 @@ acoustic_load :: proc(path: string, opt: ^nn.Adam = nil) -> (m: Acoustic_Model, 
 	}
 	m = acoustic_model_new(info.cfg)
 	m.f0_mean, m.f0_std, m.energy_mean, m.energy_std = info.f0_mean, info.f0_std, info.energy_mean, info.energy_std
+	if info.voice {
+		acoustic_set_voice(&m, make([]f64, info.cfg.speaker_dim, context.temp_allocator))
+	}
 	ps := acoustic_parameters(&m, context.temp_allocator)
 	defer delete(ps)
 	if opt != nil {
@@ -170,7 +183,7 @@ acoustic_load :: proc(path: string, opt: ^nn.Adam = nil) -> (m: Acoustic_Model, 
 // energy statistics of `m` are left as they are. `m` must be on the host.
 acoustic_init_from :: proc(m: ^Acoustic_Model, path: string) -> bool {
 	info, iok := acoustic_file_info(path)
-	if !iok || info.cfg.speaker_dim != 0 {
+	if !iok || info.cfg.speaker_dim != 0 || m.voice != nil {
 		return false
 	}
 	want := m.cfg
