@@ -182,6 +182,61 @@ python tools/ref/zero_shot_check.py <data root>/runs/acoustic_multi/zero_shot <d
 - The voice is partly captured. ECAPA puts the synthesis about two-thirds of the way from another speaker to the ceiling, with large differences between speakers (0.15 to 0.66). The S8 encoder scores it higher because the model was trained to match the S8 embedding.
 - Validation mel L1 levelled off after 25,000 steps (0.678 at 25,000, 0.683 at 30,000), and S8-encoder similarity barely changed from step 10,000 on. Better zero-shot needs a better speaker encoder, not more training.
 
+## Cloning a voice by adaptation
+
+Adaptation fine-tunes the multi-speaker model on about 10 minutes of one speaker. The result is a model with its own voice: `say` without `--voice` speaks in it.
+
+```
+skald tts-adapt p225 --mode decoder
+skald say --model <data root>/runs/adapt/p225_decoder/acoustic.bin --vocoder <data root>/runs/vocoder/vocoder.bin "Some text." -o out.wav
+```
+
+The speaker's data is a prepared dataset with speaker embeddings (`--data`, default `prepared/vctk`). For your own recordings: `skald record DIR` (see the audio guide), then `skald prepare user DIR SPEAKER` and `skald spk-embed` on the prepared folder.
+
+**The voice:** an adapted model holds one trainable speaker embedding, `m.voice` (`acoustic_set_voice`). It replaces the per-utterance embedding wherever the model uses one. It starts as the mean S8 embedding of the training utterances, scaled to length 1.
+
+**What trains** (`--mode`, `acoustic_adapt_setup`); everything else is frozen:
+
+| Mode | Trains | Default steps, learning rate |
+|---|---|---|
+| `embedding` | the voice | 1000, 2e-3 |
+| `cln` | the voice, the speaker projection and the conditional layer norms (AdaSpeech) | 1500, 5e-4 |
+| `decoder` | those, the decoder blocks, the mel layer and the postnet | 1000, 2e-4 |
+
+The defaults come from tuning on VCTK speaker p227, which is not in the benchmark. The vocoder is not fine-tuned; the S7 vocoder is used as it is.
+
+**The split** (`adapt_split`): the speaker's utterances are ordered by a hash of their id. The first 20 (`--test`) are held out for evaluation. The next 10 (`--dev`) are the dev set. Training utterances follow until 10 minutes of audio (`--minutes`) are filled. The split depends only on the ids, so `tts-adapt-eval` finds the same held-out sentences.
+
+**Training** (`acoustic_adapt`): Adam with 100 warmup steps, the training losses of the base model, dropout on. Every 250 steps, and once before the first step, the dev mel L1 is measured. The model with the lowest dev mel L1 is saved, so a mode that overfits keeps its best point; the decoder mode often peaks at step 250–500. Written to the output folder: `acoustic.bin`, `log.csv` and `split.tsv`.
+
+**Evaluation:** `tts-adapt-eval SPEAKER...` synthesises each speaker's held-out sentences with each adapted model and, as the baseline, with the base model given a 10-s zero-shot reference clip cut from the training audio. It scores every sentence and the real recordings with the S8 encoder (cosine to each speaker's enrolment, the mean embedding of its training utterances, and the EER) and with MCD-DTW against the recordings. `tools/ref/adapt_check.py FOLDER` adds the independent scores: ECAPA cosine to each speaker's 60-s enrolment clip, and Whisper word error rate (same requirements as `zero_shot_check.py`).
+
+**Results** (VCTK, 8 speakers, 4 female (p225, p234, p266, p294) and 4 male (p226, p237, p251, p345); 10 minutes of training audio each; 20 held-out sentences each; S7 vocoder):
+
+| | Zero-shot | `embedding` | `cln` | `decoder` | Recordings (the ceiling) |
+|---|---|---|---|---|---|
+| ECAPA cosine, same / other speakers | 0.133 / 0.061 | 0.192 / 0.069 | 0.342 / 0.065 | 0.530 / 0.062 | 0.762 / 0.074 |
+| ECAPA EER | 36.3% | 20.6% | 5.0% | 1.3% | 0.6% |
+| S8 encoder cosine, same / other speakers | 0.690 / 0.112 | 0.631 / 0.126 | 0.700 / 0.115 | 0.698 / 0.118 | 0.781 / 0.127 |
+| MCD-DTW | 39.7 | 35.8 | 33.3 | 33.2 | |
+| Whisper small, word error rate | 2.8% | 3.8% | 4.4% | 3.3% | 3.3% |
+
+- **The decoder mode clones best.** On ECAPA it closes about 63% of the gap between zero-shot and the recordings, and every speaker improves (per speaker 0.46–0.64, against 0.05–0.25 zero-shot).
+- **MCD falls by 6.5** from zero-shot to `cln` or `decoder`, for every speaker.
+- **Intelligibility holds**: the word error rate stays within about one point of the recordings'.
+- **The S8 encoder cannot tell the systems apart.** The model is conditioned on S8 embeddings, so zero-shot already scores near the ceiling on S8, as in S9. ECAPA is the judge that matters here.
+- The `embedding` mode alone helps little: the speaker information the model can express through one embedding is what zero-shot already uses.
+
+**Time** for one speaker, 10 minutes of audio, the default steps:
+
+| Mode | GPU (RTX 3060 Laptop, Vulkan) | CPU |
+|---|---|---|
+| `embedding` | 0.38 s per step, about 6.5 minutes | 3.8 s per step, about 65 minutes |
+| `cln` | 0.38 s per step, about 9.5 minutes | 3.8 s per step, about 95 minutes |
+| `decoder` | 0.55 s per step, about 9 minutes | 5.6 s per step, about 95 minutes |
+
+The GPU times are the mean over the benchmark's 8 speakers and include the dev validations. The CPU times (AMD Ryzen 7 6800H, 16 threads) are measured over 20 steps and extrapolated; the CPU is about 10 times slower. A whole 8-speaker benchmark (24 runs) took 3 h 25 min on the GPU.
+
 ## Synthesis
 
 ```
@@ -207,7 +262,7 @@ Griffin-Lim speech sounds metallic; the neural vocoder of S7 replaces this step.
 - the pitch and energy statistics;
 - the step.
 
-`acoustic_load(path, opt)` rebuilds the model from it. With `opt` it also restores the Adam state, for resuming. Files of single-speaker models from before `speaker_dim` existed (format version 1) still load.
+`acoustic_load(path, opt)` rebuilds the model from it. With `opt` it also restores the Adam state, for resuming. Files of single-speaker models from before `speaker_dim` existed (format version 1) still load. An adapted model's file (format version 3) also holds its voice, marked `voice=1` in the metadata; files of versions 1 and 2 still load.
 
 `speaker_embeddings.bin` (`data.embeddings_write`, `data.embeddings_read`) holds a description line, the utterance ids and one float32 embedding per id.
 
@@ -223,6 +278,10 @@ Griffin-Lim speech sounds metallic; the neural vocoder of S7 replaces this step.
 | The same on the GPU | the same | losses within 1.2e-7, gradient norms within 4.2e-6, no CPU fallback |
 | Warm start (`acoustic_init_from`) | the single-speaker model it starts from | identical losses and synthesis for any speaker embedding; models of another size refused |
 | Resuming multi-speaker training | the uninterrupted run, with speaker embeddings read from a file | bitwise identical; the utterance without an embedding is left out |
+| Adaptation in each mode (`acoustic_ref.py --adapt`), on the CPU | the PyTorch copy with a trainable voice and the same frozen parameters | every gradient within 1e-15, 40 Adam steps within 4e-16, frozen parameters unchanged |
+| The same on the GPU | the same | gradient norms within 2.4e-7, losses within 5.8e-6, no CPU fallback |
+| Adapted model file | the model before saving; the base model given the same embedding | voice restored exactly; identical losses |
+| Adaptation runs | a second run with the same seed | identical |
 | Pitch targets without outlier frames | the reference, with one 600 Hz frame in the parity batch | part of the parity rows above (the pitch loss is 0.706 with the frame left out, 1.761 with it) |
 | Encoder output depends on the symbols | a new base model on 24 random symbol sequences | the encoder output at each position varies by 0.42 of its size over the sequences (wotan's default embeddings: 0.02; the test requires 0.3) |
 | Pitch predictor reset | two resets with the same seed; the model before the reset | identical new weights; Adam moments and step counts cleared; every other parameter and its Adam state unchanged |

@@ -1,6 +1,6 @@
 # Skald: voice cloning in Odin on wotan
 
-Status (2026-12-09): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. S8 (speaker encoder) is done. S9 (multi-speaker acoustic model) is done: milestone M3 (zero-shot) is reached. Working name "skald" (Norse court poet), changeable.
+Status (2026-12-09): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. S8 (speaker encoder) is done. S9 (multi-speaker acoustic model) is done: milestone M3 (zero-shot) is reached. S10 (cloning by adaptation, recording mode) is done: milestone M4 (voice cloning) is reached. Working name "skald" (Norse court poet), changeable.
 
 ## 1. Goal
 
@@ -220,7 +220,7 @@ Accept: feature cache equals S2 features recomputed on the fly; a batch's masks 
 
 **Done locally** (2026-11-24). `skald/data`: listers for LJSpeech, VCTK 0.92, LibriTTS-R and the user's recordings (`list_*`), and `prepare` with the `prepare_ljspeech`/`prepare_vctk`/`prepare_libritts_r`/`prepare_user_recordings` wrappers. Text goes through the S3 front end, with words outside CMUdict pronounced by the G2P model in advance. Audio is resampled to 24 kHz and trimmed at 40 dB. Log-mel, pYIN F0 and energy are computed on one thread per core and stored as float32 in shard files with a TSV manifest (speaker, trimmed span, per-utterance F0/energy sums). Shards are written atomically, so an interrupted preparation resumes. On top of the store: hash splits by utterance or by speaker, length-bucketed epoch plans with a fixed SplitMix64 shuffle, padded batches with frame and symbol masks, and F0/energy statistics. The text package gained `lexicon_make`/`lexicon_add`, `unknown_words` and an `extra` lexicon in the front end. CLI: `skald prepare`, `skald dataset-info`. Guide: `docs/data_guide.md`.
 Validation. Generated recordings (`tests`) and 48 LJSpeech plus 58 LibriTTS-R dev-clean utterances (`data_tests`, 33 speakers): every stored value equals the float32 rounding of `dsp.log_mel_spectrogram`, `frame_energy` and `pyin` on the same signal (66,539 real frames). A preparation stopped after one shard and resumed writes byte-identical files. Every batch's masks are 1 exactly on the real frames and symbols, with zero padding. The speaker split keeps speakers apart. Full LJSpeech preparation (`skald prepare ljspeech`): all 13,100 utterances prepared, none left out, 23.64 h after trimming, 7,990,589 frames (60.9 % voiced, mean F0 211 Hz), 1,242 words from the G2P model, 3.1 GB, 1,010 s (84x real time on the 8-core, 16-thread laptop CPU; one thread manages about 16x). A sample of 14 of its utterances equals the S2 features recomputed.
-Differs from the plan: VCTK is not downloaded yet, so `prepare_vctk` has not run on real data (S10 needs it). Waveforms are not stored; the manifest keeps each utterance's trimmed span, so the vocoder (S7) can cut segments from the source audio.
+Differs from the plan: VCTK was downloaded and prepared only in S10. Waveforms are not stored; the manifest keeps each utterance's trimmed span, so the vocoder (S7) can cut segments from the source audio.
 
 **S5. Throughput gate (S, decision point)**
 Using W7 results, time real training steps of the planned models at three sizes on the developer's hardware (CPU and GPU, each OS where available). Estimate wall-clock to convergence from published step counts.
@@ -391,6 +391,37 @@ Differences from the plan, and findings:
 - Recording mode (`skald record`): presents phonetically balanced prompts, records via `audio_device`, checks level and clipping, stores audio with its transcript. Imported recordings with transcripts are also accepted.
 - Adaptation: fine-tune the S9 model on the target data. Options in order of cost: speaker embedding only; conditional-layer-norm parameters only (AdaSpeech); full decoder; optional vocoder fine-tune.
 Accept: with 10 minutes of target audio, similarity and MCD clearly better than S9 zero-shot for the same speaker on held-out sentences; adaptation time on CPU and GPU reported; held-out sentences from VCTK speakers form the standard benchmark.
+
+**Done** (2026-12-09); milestone M4. The guides are `docs/acoustic_guide.md` (adaptation) and `docs/audio_guide.md` (recording).
+
+- Recording mode: `skald record DIR` reads the CMU ARCTIC prompts (or any list given with `--prompts`) and records each take through miniaudio. It checks every take for clipping, level, noise and speech cut off at either end; the user can redo, keep or play it. Each take is saved as `<id>.wav` with `<id>.txt`, and prompts already recorded are skipped. `--check` runs the same checks over a folder, including imported WAV, FLAC or MP3 files. `skald prepare user DIR SPEAKER` turns the folder into training data.
+- Adaptation: `tts-adapt` fine-tunes the S9 model on one speaker's 10 minutes. An adapted model holds its own trainable voice embedding (file format version 3), so `say` speaks in it without `--voice`. Three modes: `embedding` (the voice only), `cln` (the voice, speaker projection and conditional layer norms) and `decoder` (those plus decoder, mel layer and postnet). The model with the best dev mel L1 is kept. `tts-adapt-eval` compares the modes with zero-shot on held-out sentences; `tools/ref/adapt_check.py` adds ECAPA and Whisper.
+- Data: VCTK 0.92 is prepared (mic1, 109 speakers, 41.3 h), with S8 embeddings.
+
+Validation:
+- Adaptation in all three modes matches a PyTorch copy on the CPU: gradients within 1e-15, 40 Adam steps within 4e-16, frozen parameters unchanged. On the GPU it matches to float32 precision.
+- An adapted model's file restores the voice exactly; the take checks match numpy/librosa within 6e-13.
+
+Benchmark: VCTK, 8 speakers (4 female, 4 male) not used for tuning, 10 minutes of training audio each, 20 held-out sentences each:
+
+| | Zero-shot (10-s clip) | `embedding` | `cln` | `decoder` | Recordings (the ceiling) |
+|---|---|---|---|---|---|
+| ECAPA cosine, same / other speakers | 0.133 / 0.061 | 0.192 / 0.069 | 0.342 / 0.065 | 0.530 / 0.062 | 0.762 / 0.074 |
+| ECAPA EER | 36.3% | 20.6% | 5.0% | 1.3% | 0.6% |
+| S8 encoder cosine, same speaker | 0.690 | 0.631 | 0.700 | 0.698 | 0.781 |
+| MCD-DTW | 39.7 | 35.8 | 33.3 | 33.2 | |
+| Whisper small, word error rate | 2.8% | 3.8% | 4.4% | 3.3% | 3.3% |
+
+- **Similarity:** the `decoder` mode is clearly better than zero-shot for every speaker on ECAPA (0.46–0.64 against 0.05–0.25), closing about 63% of the gap to the recordings.
+- **MCD:** 6.5 lower than zero-shot with `cln` or `decoder`, lower for every speaker.
+- **Intelligibility holds.**
+- **Time per speaker, default steps:** on the GPU (RTX 3060 Laptop) 6.5 minutes (`embedding`), 9.5 (`cln`) and 9 (`decoder`). On the CPU (Ryzen 7 6800H, 20 steps measured, extrapolated) about 65, 95 and 95 minutes.
+
+Differences from the plan, and findings:
+- **The S8 encoder cannot judge adaptation.** It scores zero-shot near the ceiling, because the model is conditioned on S8 embeddings, so it barely separates the systems (0.690 against 0.700). ECAPA is the independent judge, as in S9.
+- **The vocoder fine-tune was not done.** It is optional in the plan, and the acceptance is met without it; the S7 vocoder is used unchanged.
+- The mode defaults were tuned on one VCTK speaker (p227) outside the benchmark. The `decoder` mode overfits quickly, often peaking at step 250–500, so keeping the best dev point matters.
+- Listing VCTK with `core:os` took over 25 minutes; `list_vctk` now uses the fast lister.
 
 **S11. Consent and provenance (M), required before any release**
 - Consent: cloning a voice requires a consent recording in which the speaker reads a generated statement with a random phrase; skald checks the phrase was recorded in the same session and that the consent clip's speaker embedding matches the training data. The consent clip is stored inside the voice bundle.
