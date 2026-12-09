@@ -1,6 +1,6 @@
 # Skald: voice cloning in Odin on wotan
 
-Status (2026-12-05): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. Working name "skald" (Norse court poet), changeable.
+Status (2026-12-09): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. S8 (speaker encoder) is done. S9 (multi-speaker acoustic model) is done: milestone M3 (zero-shot) is reached. Working name "skald" (Norse court poet), changeable.
 
 ## 1. Goal
 
@@ -356,6 +356,36 @@ Differences from the plan, and findings:
 **S9. Multi-speaker acoustic model (L) → milestone M3: zero-shot**
 Acoustic model conditioned on the speaker embedding (added to the encoder output and through conditional layer norm in the decoder, AdaSpeech style). Train on the LibriTTS-R subset fixed in S5.
 Accept: zero-shot from a 10-s clip of an unseen speaker: speaker cosine similarity (S8 encoder and, at dev time, an independent ECAPA model) reported against the ground-truth similarity ceiling; intelligibility holds (dev-time Whisper WER reported, never a runtime dependency).
+
+**Done** (2026-12-09); milestone M3. The guide is `docs/acoustic_guide.md`.
+
+The S6 FastSpeech 2 at the base size now takes an optional S8 speaker embedding. The embedding is projected and added to the encoder output, and it sets the scale and shift of every decoder layer norm (AdaSpeech's conditional layer norm); this adds 1.6 M parameters. The commands are `spk-embed` (an embedding per utterance), `tts-train` (multi-speaker when the data has embeddings; `--init` starts from the S6 model), `say --voice` (zero-shot synthesis) and `tts-zero-shot` (evaluation). `tools/ref/zero_shot_check.py` adds the dev-time ECAPA and Whisper scores. The model is `<data root>/runs/acoustic_multi/acoustic.bin` (step 30,000).
+
+Validation:
+- The multi-speaker model at a tiny size matches a PyTorch copy on the CPU: every loss term within 5e-16, every gradient within 4e-14, 40 Adam steps within 7e-15. On the GPU it matches to float32 precision.
+- Warm start: a model initialised from the S6 model computes exactly what the S6 model computes, for any speaker embedding.
+- Restarts: a resumed multi-speaker run is bitwise identical to the uninterrupted one.
+
+Training: LibriTTS-R train-clean-100 + train-clean-360, from the S6 pitch-fitted model, 30,331 steps (1.6 epochs, three 2-hour sessions). Validation mel L1 went 0.746, 0.721, 0.703, 0.688, 0.678, 0.683 at steps 5,000 to 30,000.
+
+Zero-shot on test-clean (36 unseen speakers, 10-s reference clips, 5 synthesised sentences each, vocoded with the S7 vocoder):
+
+| | Synthesised | Recordings (the ceiling) |
+|---|---|---|
+| S8 encoder, cosine to the same speaker / other speakers | 0.671 / 0.129 | 0.729 / 0.140 |
+| S8 encoder, EER | 8.1% | 6.7% |
+| ECAPA (SpeechBrain, VoxCeleb), cosine to the reference clip, same / other speakers | 0.450 / 0.187 | 0.698 / 0.191 |
+| ECAPA, EER | 15.6% | 6.1% |
+| Whisper small, word error rate | 3.1% | 3.8% |
+
+- **Intelligibility holds:** Whisper recognises the synthesised sentences as well as the recordings.
+- **Similarity is partial, and the S8 encoder overstates it.** The model is conditioned on the S8 embedding, so the S8 encoder scores the synthesis close to the ceiling (and its cosine to the reference clip, 0.816, above it). On ECAPA, the synthesis is about two-thirds of the way from another speaker to the ceiling. It varies by speaker: some reach 0.55–0.66, others stay at 0.15–0.35.
+- MCD-DTW against the recordings: 38.2 (S2's filterbank cepstrum, not comparable with published values).
+
+Differences from the plan, and findings:
+- **Training stopped at 30,000 steps, not the S5 estimate of 7.6 days; accepted by the project owner.** Validation mel L1 levelled off after 25,000 steps, and S8-encoder similarity barely changed from step 10,000 on (same-speaker cosine 0.649, 0.639, 0.671 at 10k, 20k, 30k). The limit seems to be the speaker encoder (S8, 10% EER), not training time. Cloning by adaptation (S10) is the main path, and these numbers are its baseline.
+- **The independent encoder matters:** the S8 numbers alone would have suggested near-ceiling similarity.
+- **ECAPA is loaded from local files:** huggingface_hub 0.10.1 hangs on the Hub's weak ETags, so the five model files are downloaded directly (see the guide).
 
 **S10. Cloning by adaptation and recording mode (M) → milestone M4: voice cloning**
 - Recording mode (`skald record`): presents phonetically balanced prompts, records via `audio_device`, checks level and clipping, stores audio with its transcript. Imported recordings with transcripts are also accepted.

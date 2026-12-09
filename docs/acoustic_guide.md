@@ -156,6 +156,32 @@ The S8 encoder scores the synthesised and the real sentences alike against every
 
 Written to the output folder (default `zero_shot` beside the model): the reference clips and the synthesised and real sentences as WAVs, `sentences.tsv` and `summary.txt`.
 
+**Dev-time check with independent models:** the S8 encoder is also what the model is conditioned on, so it is not an independent judge. `tools/ref/zero_shot_check.py` scores a `tts-zero-shot` folder with an ECAPA-TDNN speaker model (SpeechBrain, trained on VoxCeleb) and Whisper. Neither is a runtime dependency of skald.
+
+```
+python tools/ref/zero_shot_check.py <data root>/runs/acoustic_multi/zero_shot <data root>/LibriTTS_R/test-clean [--whisper small]
+```
+
+- ECAPA: the cosine of each synthesised and each real sentence to every speaker's reference clip; the mean for the same and for other speakers, the equal error rate, and the cosine of each synthesised sentence to its recording.
+- Whisper: the word error rate against the LibriTTS-R normalised transcripts, with Whisper's English normaliser on both sides. The recordings' WER is Whisper's own error.
+- Audio is resampled from 24 kHz to 16 kHz for both models.
+- Written to the folder: `dev_check.tsv` (per sentence) and `dev_summary.txt`.
+- It needs speechbrain 1.0.3 and openai-whisper 20250625 in a Python with torch 2.1. The ECAPA files (`hyperparams.yaml`, `embedding_model.ckpt`, `mean_var_norm_emb.ckpt`, `classifier.ckpt`, `label_encoder.txt` from huggingface.co/speechbrain/spkrec-ecapa-voxceleb) are read from `~/.cache/speechbrain/spkrec-ecapa-voxceleb`, because older huggingface_hub versions hang on the Hub's downloads. Whisper downloads its model itself into `~/.cache/whisper`.
+
+**Results** (`runs/acoustic_multi/acoustic.bin`, step 30,000; LibriTTS-R train-clean-100 + train-clean-360, started from the S6 model; test-clean, 36 unseen speakers, 10-s reference clips, 5 sentences each):
+
+| | Synthesised | Recordings (the ceiling) |
+|---|---|---|
+| S8 encoder, cosine to the same speaker / other speakers | 0.671 / 0.129 | 0.729 / 0.140 |
+| S8 encoder, EER | 8.1% | 6.7% |
+| ECAPA, cosine to the reference clip, same / other speakers | 0.450 / 0.187 | 0.698 / 0.191 |
+| ECAPA, EER | 15.6% | 6.1% |
+| Whisper small, word error rate | 3.1% | 3.8% |
+
+- The synthesis is as intelligible as the recordings.
+- The voice is partly captured. ECAPA puts the synthesis about two-thirds of the way from another speaker to the ceiling, with large differences between speakers (0.15 to 0.66). The S8 encoder scores it higher because the model was trained to match the S8 embedding.
+- Validation mel L1 levelled off after 25,000 steps (0.678 at 25,000, 0.683 at 30,000), and S8-encoder similarity barely changed from step 10,000 on. Better zero-shot needs a better speaker encoder, not more training.
+
 ## Synthesis
 
 ```
