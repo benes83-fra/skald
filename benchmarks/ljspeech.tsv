@@ -1,0 +1,112 @@
+# skald benchmark: LJSpeech 1.1, 100 sentences of the acoustic model's validation split (2 % by id hash),
+# enrolment: the first training utterances up to 60 s. Made by tools/make_benchmarks.
+role	speaker	id	audio	start	end	text
+enrol	LJ	LJ001-0001	LJSpeech-1.1/wavs/LJ001-0001.wav	256	230144	printing , in the only sense with which we are at present concerned , differs from most if not from all the arts and crafts represented in the exhibition
+enrol	LJ	LJ001-0002	LJSpeech-1.1/wavs/LJ001-0002.wav	0	44032	in being comparatively modern .
+enrol	LJ	LJ001-0003	LJSpeech-1.1/wavs/LJ001-0003.wav	0	229632	for although the chinese took impressions from wood blocks engraved in relief for centuries before the woodcutters of the netherlands , by a similar process
+enrol	LJ	LJ001-0005	LJSpeech-1.1/wavs/LJ001-0005.wav	0	193280	the invention of movable metal letters in the middle of the fifteenth century may justly be considered as the invention of the art of printing .
+enrol	LJ	LJ001-0006	LJSpeech-1.1/wavs/LJ001-0006.wav	0	134400	and it is worth mention in passing that , as an example of fine typography ,
+enrol	LJ	LJ001-0007	LJSpeech-1.1/wavs/LJ001-0007.wav	0	199936	the earliest book printed with movable types , the gutenberg , or forty two line bible of about fourteen fifty five ,
+enrol	LJ	LJ001-0008	LJSpeech-1.1/wavs/LJ001-0008.wav	0	40704	has never been surpassed .
+enrol	LJ	LJ001-0009	LJSpeech-1.1/wavs/LJ001-0009.wav	0	178944	printing , then , for our purpose , may be considered as the art of making books by means of movable types .
+enrol	LJ	LJ001-0010	LJSpeech-1.1/wavs/LJ001-0010.wav	0	210432	now , as all books not primarily intended as picture books consist principally of types composed to form letterpress ,
+test	LJ	LJ001-0004	LJSpeech-1.1/wavs/LJ001-0004.wav	0	123136	produced the block books , which were the immediate predecessors of the true printed book ,
+test	LJ	LJ001-0017	LJSpeech-1.1/wavs/LJ001-0017.wav	0	166144	that the forms of printed letters should follow more or less closely those of the written character , and they followed them very closely .
+test	LJ	LJ001-0049	LJSpeech-1.1/wavs/LJ001-0049.wav	0	183040	after his death in the fourteen eighties , or at least by fourteen ninety , printing in venice had declined very much ;
+test	LJ	LJ001-0125	LJSpeech-1.1/wavs/LJ001-0125.wav	0	63232	this is the narrowing of the modern letters .
+test	LJ	LJ001-0136	LJSpeech-1.1/wavs/LJ001-0136.wav	0	136960	modern printers understand this , but it is only practiced in the very best establishments .
+test	LJ	LJ001-0150	LJSpeech-1.1/wavs/LJ001-0150.wav	0	204544	the page so lay on the paper that there was more space allowed to the bottom and fore margin than to the top and back of the paper ,
+test	LJ	LJ002-0011	LJSpeech-1.1/wavs/LJ002-0011.wav	0	229120	for two more years these high figures were steadily maintained , and in eighteen oh three the total rose to seven hundred ten .
+test	LJ	LJ002-0139	LJSpeech-1.1/wavs/LJ002-0139.wav	0	67840	under forty shillings arising within the city .
+test	LJ	LJ002-0184	LJSpeech-1.1/wavs/LJ002-0184.wav	0	137216	the latter two being also a prison for felons and vagrants arrested within certain limits .
+test	LJ	LJ002-0191	LJSpeech-1.1/wavs/LJ002-0191.wav	0	74752	besides those actually resident within the walls ,
+test	LJ	LJ002-0285	LJSpeech-1.1/wavs/LJ002-0285.wav	0	204544	and was so unfit to sleep on that it had not been used for many years , so that the men and women associated together indiscriminately .
+test	LJ	LJ002-0296	LJSpeech-1.1/wavs/LJ002-0296.wav	0	214016	garnish on the cabin side was a guinea at entrance for coals , candles , brooms , et cetera , and a gallon of beer on discharge ;
+test	LJ	LJ003-0054	LJSpeech-1.1/wavs/LJ003-0054.wav	0	212480	an imperfect attempt at classification was , however , made in eighteen twelve , and a yard was as far as possible set apart for the untried ,
+test	LJ	LJ003-0201	LJSpeech-1.1/wavs/LJ003-0201.wav	256	153600	unlimited drink was not denied them provided it was obtained in regulated quantities at one time .
+test	LJ	LJ003-0212	LJSpeech-1.1/wavs/LJ003-0212.wav	0	191232	but they nevertheless frequently managed to secrete the means of making away with themselves , and accomplished their purpose .
+test	LJ	LJ003-0246	LJSpeech-1.1/wavs/LJ003-0246.wav	0	172544	sometimes the wearer was declared medically unfit , or he obtained release by long good conduct ,
+test	LJ	LJ003-0267	LJSpeech-1.1/wavs/LJ003-0267.wav	0	200704	kept open house , so to speak , and entertained daily within the walls a select party of the most noted thieves in london .
+test	LJ	LJ003-0273	LJSpeech-1.1/wavs/LJ003-0273.wav	0	99328	i believe , says mister bennet in the letter already largely quoted ,
+test	LJ	LJ003-0300	LJSpeech-1.1/wavs/LJ003-0300.wav	0	150272	that all prisoners should always be in separate cells by night , and those of short sentences by day .
+test	LJ	LJ003-0316	LJSpeech-1.1/wavs/LJ003-0316.wav	0	238080	it should be peremptorily forbidden to the keeper or any officer to make a pecuniary profit out of the supplies of food , fuel , or other necessaries .
+test	LJ	LJ003-0335	LJSpeech-1.1/wavs/LJ003-0335.wav	0	156416	the committee did not deny the superior advantages offered by such prisons as gloucester and petworth ,
+test	LJ	LJ004-0028	LJSpeech-1.1/wavs/LJ004-0028.wav	0	121600	various acts were also passed to consolidate and amend previous jail acts .
+test	LJ	LJ004-0035	LJSpeech-1.1/wavs/LJ004-0035.wav	0	138496	the borough jails , those in fact under corporate management , were not included in the new measures ;
+test	LJ	LJ004-0064	LJSpeech-1.1/wavs/LJ004-0064.wav	0	156672	you have for the same reason , he goes on , no right to ruin his habits by compelling him to be idle ,
+test	LJ	LJ004-0073	LJSpeech-1.1/wavs/LJ004-0073.wav	0	143616	to see that no circumstances of severity are found in his treatment which are not found in his sentence .
+test	LJ	LJ004-0102	LJSpeech-1.1/wavs/LJ004-0102.wav	0	209920	were to be kept in every jail , and the prisoners directed to wash in them before release . these provisions were almost a dead letter .
+test	LJ	LJ004-0177	LJSpeech-1.1/wavs/LJ004-0177.wav	0	179968	no prison dress was allowed ; no reception room was provided , no soap , towels , or baths .
+test	LJ	LJ004-0226	LJSpeech-1.1/wavs/LJ004-0226.wav	0	193536	it was also claimed for the more ample and more orderly distribution of victuals , that the general health of the prisoners had greatly improved .
+test	LJ	LJ005-0068	LJSpeech-1.1/wavs/LJ005-0068.wav	0	126208	sought to rank the prisons they built among the most splendid buildings of the city or town .
+test	LJ	LJ005-0227	LJSpeech-1.1/wavs/LJ005-0227.wav	0	181504	it was enacted that the court of aldermen should make rules for the government of the prison , and that these should be posted publicly within the walls .
+test	LJ	LJ005-0234	LJSpeech-1.1/wavs/LJ005-0234.wav	0	185088	the visits of friends was once more unreservedly allowed , and these incomers freely brought in extra provisions and beer .
+test	LJ	LJ005-0241	LJSpeech-1.1/wavs/LJ005-0241.wav	0	98560	till the whole body of the slaves were manumitted in eighteen thirty three .
+test	LJ	LJ006-0040	LJSpeech-1.1/wavs/LJ006-0040.wav	0	211456	the fact was that the years as they passed , nearly twenty in all , had worked but little permanent improvement in this detestable prison .
+test	LJ	LJ006-0058	LJSpeech-1.1/wavs/LJ006-0058.wav	0	239872	but the occupants of each were huddled together indiscriminately . the inspectors found in the same wards in the chapel yard the convicted and the untried ,
+test	LJ	LJ007-0204	LJSpeech-1.1/wavs/LJ007-0204.wav	0	186368	which has been demonstrably proved to be the fruitful source of all the abuses and irregularities which have so long disgraced newgate ,
+test	LJ	LJ007-0231	LJSpeech-1.1/wavs/LJ007-0231.wav	256	221184	in which the master evil of jail association and consequent contamination still continues to operate directly to the encouragement of crime .
+test	LJ	LJ008-0016	LJSpeech-1.1/wavs/LJ008-0016.wav	0	230656	lawrence jones , a burglar , was in seventeen ninety three ordered for execution in hatton garden , near the house he had robbed ;
+test	LJ	LJ008-0119	LJSpeech-1.1/wavs/LJ008-0119.wav	0	148224	he then made some observations to the attendant about the fire , and turning to the doctor , questioned him .
+test	LJ	LJ008-0173	LJSpeech-1.1/wavs/LJ008-0173.wav	0	205568	in this convulsive struggle for bare existence people fought fiercely with one another , and the weakest , of course the women , went under .
+test	LJ	LJ008-0261	LJSpeech-1.1/wavs/LJ008-0261.wav	0	117504	in the case of convicted murderers only was prompt punishment inflicted ,
+test	LJ	LJ008-0291	LJSpeech-1.1/wavs/LJ008-0291.wav	0	57088	the time thus spent varied considerably ,
+test	LJ	LJ009-0066	LJSpeech-1.1/wavs/LJ009-0066.wav	0	154624	the morning hymn is sung first , as if to remind the condemned that next morning at eight a m they are to die .
+test	LJ	LJ009-0071	LJSpeech-1.1/wavs/LJ009-0071.wav	0	61440	the burglar is heard to mutter an angry oath .
+test	LJ	LJ009-0085	LJSpeech-1.1/wavs/LJ009-0085.wav	0	140544	now for you , my poor fellow mortals , who are about to suffer the last penalty of the law .
+test	LJ	LJ009-0127	LJSpeech-1.1/wavs/LJ009-0127.wav	0	63744	but what are the feelings of those who take part in it ?
+test	LJ	LJ009-0134	LJSpeech-1.1/wavs/LJ009-0134.wav	0	168960	this very proper rule was , however , set aside on the sunday preceding courvoisier's execution .
+test	LJ	LJ009-0263	LJSpeech-1.1/wavs/LJ009-0263.wav	0	155136	the executioner forced the struggling criminal from the platform , so that the rope sustained his whole weight .
+test	LJ	LJ010-0030	LJSpeech-1.1/wavs/LJ010-0030.wav	0	205056	the brutal ferocity of the wild beast once aroused , the same means , the same weapons were employed to do the dreadful deed ,
+test	LJ	LJ010-0045	LJSpeech-1.1/wavs/LJ010-0045.wav	0	211712	became the victim of the most cowardly and unmanly outrages , and the attempted murder of the sovereign by oxford in eighteen forty
+test	LJ	LJ010-0174	LJSpeech-1.1/wavs/LJ010-0174.wav	0	239104	about six p m the royal carriage , a low open vehicle drawn by four horses , ridden by postilions , left the palace .
+test	LJ	LJ010-0201	LJSpeech-1.1/wavs/LJ010-0201.wav	0	110080	young england was a secret society , with no aim or object .
+test	LJ	LJ011-0068	LJSpeech-1.1/wavs/LJ011-0068.wav	0	163175	it was said that strangulation had been prevented by the insertion of a silver tube in his wind pipe ,
+test	LJ	LJ011-0269	LJSpeech-1.1/wavs/LJ011-0269.wav	0	62208	an appointment was made and kept by mister gee ,
+test	LJ	LJ011-0273	LJSpeech-1.1/wavs/LJ011-0273.wav	0	115456	he was about to descend the stairs when three persons , one of them the young sailor ,
+test	LJ	LJ011-0283	LJSpeech-1.1/wavs/LJ011-0283.wav	0	215296	one was a cheque for eight hundred pounds on his bankers , the other an order to mister bell of newport , essex , requesting the surrender of a deed .
+test	LJ	LJ011-0290	LJSpeech-1.1/wavs/LJ011-0290.wav	0	202496	his first act was to send a messenger to stop the cheque and the order to mister bell , his next to seek the help of the police .
+test	LJ	LJ012-0035	LJSpeech-1.1/wavs/LJ012-0035.wav	0	169472	the number and names on watches , were carefully removed or obliterated after the goods passed out of his hands .
+test	LJ	LJ012-0218	LJSpeech-1.1/wavs/LJ012-0218.wav	0	178432	at first nothing peculiar was found ; but at a second search the back garden ground was dug up ,
+test	LJ	LJ012-0287	LJSpeech-1.1/wavs/LJ012-0287.wav	0	172288	on the other hand , it was adduced in evidence that missus gale had been at his lodgings the very day after the murder ,
+test	LJ	LJ013-0047	LJSpeech-1.1/wavs/LJ013-0047.wav	0	212480	a clergyman nearly a century later followed in the steps of doctor dodd , but did not under more humane laws lose his life .
+test	LJ	LJ013-0054	LJSpeech-1.1/wavs/LJ013-0054.wav	0	183040	then brought an action against the administrators , and at the trial doctor bailey swore that the note had been given him by smith .
+test	LJ	LJ013-0088	LJSpeech-1.1/wavs/LJ013-0088.wav	0	206336	the cashier gave them eight bank of england notes for one thousand pounds each , saying that they could get so much specie nowhere else .
+test	LJ	LJ013-0176	LJSpeech-1.1/wavs/LJ013-0176.wav	0	233216	also the jewel box and note case , from the latter of which was abstracted a ten pound note known to have been in the possession of the deceased .
+test	LJ	LJ013-0191	LJSpeech-1.1/wavs/LJ013-0191.wav	0	113920	all this was evidence sufficient to warrant courvoisier's committal for trial ;
+test	LJ	LJ014-0169	LJSpeech-1.1/wavs/LJ014-0169.wav	0	194304	it will be in the memory of many that missus manning appeared on the scaffold in a black satin dress , which was bound tightly round her waist .
+test	LJ	LJ014-0264	LJSpeech-1.1/wavs/LJ014-0264.wav	0	144384	under his auspices several stars appeared on the boards of the marylebone theatre ,
+test	LJ	LJ014-0287	LJSpeech-1.1/wavs/LJ014-0287.wav	256	227072	he had been led to suppose that twelve months imprisonment was the utmost the law could inflict , and he broke down utterly under the unexpected blow .
+test	LJ	LJ015-0018	LJSpeech-1.1/wavs/LJ015-0018.wav	0	184576	and dated back to the commonwealth , when , under the title of snow and walton , it carried on business as pawnbrokers .
+test	LJ	LJ015-0065	LJSpeech-1.1/wavs/LJ015-0065.wav	0	159488	robson was of humble origin , but he was well educated , and he had some literary abilities .
+test	LJ	LJ015-0140	LJSpeech-1.1/wavs/LJ015-0140.wav	0	131840	after his bankruptcy he obtained a place as clerk in the great northern railway office ,
+test	LJ	LJ015-0153	LJSpeech-1.1/wavs/LJ015-0153.wav	0	205056	not content with giving where assistance was solicited , he himself sought out deserving cases and personally afforded relief .
+test	LJ	LJ016-0003	LJSpeech-1.1/wavs/LJ016-0003.wav	0	111104	and that none of its inmates could hope to escape from its secure precincts .
+test	LJ	LJ016-0129	LJSpeech-1.1/wavs/LJ016-0129.wav	256	164864	down below were market carts waiting for daylight , and among them krapps found a refuge and friends .
+test	LJ	LJ016-0144	LJSpeech-1.1/wavs/LJ016-0144.wav	0	29150	he had disappeared .
+test	LJ	LJ016-0153	LJSpeech-1.1/wavs/LJ016-0153.wav	0	131584	would make death a certainty , so limited and imperfect are the means generally available .
+test	LJ	LJ016-0190	LJSpeech-1.1/wavs/LJ016-0190.wav	0	188416	i have no idea who the sheriffs will get to do the work after me , said foxen , adding that his assistant , tom cheshire ,
+test	LJ	LJ016-0201	LJSpeech-1.1/wavs/LJ016-0201.wav	0	131328	when he had taken the oath he was dismissed with the words , get thee hence , wretch !
+test	LJ	LJ016-0243	LJSpeech-1.1/wavs/LJ016-0243.wav	0	201984	marwood , who succeeded him , and who died while these sheets were in the press , was a lincolnshire man , a native of horncastle ,
+test	LJ	LJ016-0282	LJSpeech-1.1/wavs/LJ016-0282.wav	0	165632	till three o'clock it was one long revelry of songs and laughter , shouting , and often quarreling , though ,
+test	LJ	LJ016-0327	LJSpeech-1.1/wavs/LJ016-0327.wav	256	134144	declared that they were not prepared to agree to the resolution respecting private executions .
+test	LJ	LJ016-0330	LJSpeech-1.1/wavs/LJ016-0330.wav	0	179712	it was read for the first time in march eighteen sixty six , but did not become law till eighteen sixty eight .
+test	LJ	LJ016-0438	LJSpeech-1.1/wavs/LJ016-0438.wav	0	106752	that the convict's clothes were still the executioner's perquisite .
+test	LJ	LJ017-0007	LJSpeech-1.1/wavs/LJ017-0007.wav	0	236288	it will be remembered that as far back as the reign of henry the eighth a new and most cruel penalty was devised for the punishment of the bishop of rochester's cook ,
+test	LJ	LJ017-0014	LJSpeech-1.1/wavs/LJ017-0014.wav	0	192512	was never introduced into this country . its admission was probably checked by the increased vigilance at the custom houses ,
+test	LJ	LJ017-0023	LJSpeech-1.1/wavs/LJ017-0023.wav	0	166912	by putting arsenic in the dumplings she had prepared for them . the charge rested entirely on circumstantial evidence ,
+test	LJ	LJ017-0112	LJSpeech-1.1/wavs/LJ017-0112.wav	0	190208	palmer too showed an indecent haste in preparing the body for interment , and in obtaining the usual certificate .
+test	LJ	LJ017-0127	LJSpeech-1.1/wavs/LJ017-0127.wav	0	180224	but the chain of circumstantial evidence was strong enough to satisfy the jury , who agreed to their verdict in an hour .
+test	LJ	LJ017-0178	LJSpeech-1.1/wavs/LJ017-0178.wav	0	124928	it appeared that several persons with whom she was intimate had succumbed suddenly .
+test	LJ	LJ017-0245	LJSpeech-1.1/wavs/LJ017-0245.wav	0	101632	on the second october they sighted land , ten miles distant ;
+test	LJ	LJ017-0270	LJSpeech-1.1/wavs/LJ017-0270.wav	0	170496	on the morning of execution the noise of fixing the gallows in the street outside awoke one or two of them .
+test	LJ	LJ017-0282	LJSpeech-1.1/wavs/LJ017-0282.wav	0	89856	the seemingly most courageous was selected to lead the way .
+test	LJ	LJ018-0021	LJSpeech-1.1/wavs/LJ018-0021.wav	0	133888	the facts of the murder and its object , robbery , were thus conclusively proved .
+test	LJ	LJ018-0032	LJSpeech-1.1/wavs/LJ018-0032.wav	0	235776	there was no mystery about his departure ; he had gone to canada , by the victoria sailing ship , starting from the london docks , and bound to new york .
+test	LJ	LJ018-0047	LJSpeech-1.1/wavs/LJ018-0047.wav	0	227328	he adhered to this almost to the very last . his case had been warmly espoused by the society for the protection of germans in this country ,
+test	LJ	LJ018-0103	LJSpeech-1.1/wavs/LJ018-0103.wav	0	155904	and silver coins , with all the latest appliances for coining , including those of electroplating ;
+test	LJ	LJ018-0110	LJSpeech-1.1/wavs/LJ018-0110.wav	0	132352	much the same plan was adopted by these forgers as by saward to get their cheques cashed .
+test	LJ	LJ018-0178	LJSpeech-1.1/wavs/LJ018-0178.wav	0	83712	the case was considered not proved , and he was acquitted .
+test	LJ	LJ018-0205	LJSpeech-1.1/wavs/LJ018-0205.wav	0	61184	cummings was caught shortly afterwards .
+test	LJ	LJ018-0216	LJSpeech-1.1/wavs/LJ018-0216.wav	0	145920	william was brought up as an attorney , and became in due course his father's man of business .
+test	LJ	LJ018-0226	LJSpeech-1.1/wavs/LJ018-0226.wav	0	118272	leaving everything to the widow , and constituting william sole executor .

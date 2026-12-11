@@ -1,5 +1,6 @@
 // The skald command-line tool: the user-facing commands (record, prepare,
-// train, clone, bundle, say; voice.odin) and the advanced commands behind them.
+// train, clone, bundle, say; voice.odin; eval, eval.odin) and the advanced
+// commands behind them.
 package main
 
 import gpu "../../wotan/wotan/gpu"
@@ -96,6 +97,26 @@ commands:
       --text FILE      read (more) text from FILE
       --pace X         speaking pace, > 1 slower (default 1)
       --gpu            synthesise on the GPU when there is one (default: CPU)
+  eval [options] LIST                score voices on the test sentences of a
+                                     benchmark list (benchmarks/ljspeech.tsv,
+                                     benchmarks/vctk.tsv): each sentence is
+                                     synthesised and compared with its
+                                     recording (MCD-DTW, F0 RMSE, voicing
+                                     error, speaker similarity to the list's
+                                     enrolment recordings, EER, RTF)
+      --voice [SPEAKER=]FILE
+                       voice bundle for SPEAKER's sentences (repeatable);
+                       without SPEAKER= for every speaker of the list
+      --wavs DIR       score WAVs made elsewhere instead (DIR/<speaker>/<id>.wav
+                       or DIR/<id>.wav) for every speaker of the list
+      -o DIR           output (default <data root>/runs/eval/<list name>):
+                       the WAVs, sentences.tsv and summary.txt
+      --limit N        only the first N test sentences of each speaker
+      --speaker-model FILE
+                       speaker encoder (default <data root>/runs/speaker/encoder_best.bin;
+                       without it no similarity scores)
+      --no-similarity  skip the speaker similarity scores
+      --gpu            synthesise and embed on the GPU when there is one
   dataset-info DIR                   summary of a prepared dataset
   phonemize [--model FILE] TEXT...   print the phonemes of TEXT (dictionary,
                                      then the G2P model for other words)
@@ -312,6 +333,8 @@ main :: proc() {
 		code = cmd_bundle(args[1:])
 	case "bundle-info":
 		code = cmd_bundle_info(args[1:])
+	case "eval":
+		code = cmd_eval(args[1:])
 	case "clone":
 		code = cmd_clone(args[1:])
 	case "train":

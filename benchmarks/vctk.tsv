@@ -1,0 +1,314 @@
+# skald benchmark: VCTK 0.92 (mic1), the 8 speakers of the adaptation benchmark, 20 held-out sentences each
+# (the split of skald tts-adapt); enrolment: each speaker's adaptation recordings up to 60 s. Made by tools/make_benchmarks.
+role	speaker	id	audio	start	end	text
+enrol	p225	p225_276	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_276_mic1.flac	0	82600	he will make an excellent chief inspector .
+enrol	p225	p225_296	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_296_mic1.flac	256	62073	it goes back a long way .
+enrol	p225	p225_277	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_277_mic1.flac	0	108148	it depends on the internal discussions in the ministry of defence .
+enrol	p225	p225_297	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_297_mic1.flac	0	95296	innocent people have a right to live in safety .
+enrol	p225	p225_294	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_294_mic1.flac	512	95232	however , we had no failures in our side .
+enrol	p225	p225_295	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_295_mic1.flac	512	75758	clydesdale bank declined to comment .
+enrol	p225	p225_326	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_326_mic1.flac	1280	51066	he will go a long way .
+enrol	p225	p225_273	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_273_mic1.flac	0	101932	he has not created a festival resource .
+enrol	p225	p225_293	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_293_mic1.flac	256	94349	it's great , because it takes a lot of pressure off the players .
+enrol	p225	p225_324	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_324_mic1.flac	0	54327	there is no plan b .
+enrol	p225	p225_290	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_290_mic1.flac	0	72875	scotch beef is badly missed .
+enrol	p225	p225_325	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_325_mic1.flac	0	100950	the court was shown a video of the house on that day .
+enrol	p225	p225_291	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_291_mic1.flac	0	104753	we would hope to make progress on that next year .
+enrol	p225	p225_322	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_322_mic1.flac	512	105838	funding for the science centre has come from a number of sources .
+enrol	p225	p225_323	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_323_mic1.flac	0	52873	it is a court case .
+enrol	p225	p225_320	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_320_mic1.flac	0	71680	we have a good healthy debate .
+enrol	p225	p225_348	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_348_mic1.flac	0	44548	does it matter ?
+enrol	p225	p225_331	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_331_mic1.flac	0	121477	ms anderson yesterday put a brave face on the departure .
+test	p225	p225_149	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_149_mic1.flac	1792	110080	shareholders will be asked to approve a new replacement scheme .
+test	p225	p225_195	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_195_mic1.flac	0	44242	it is hard to tell .
+test	p225	p225_223	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_223_mic1.flac	0	66436	the police have an awful lot to explain .
+test	p225	p225_157	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_157_mic1.flac	0	93440	he was asked to quit .
+test	p225	p225_197	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_197_mic1.flac	0	55389	who was she ?
+test	p225	p225_222	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_222_mic1.flac	0	82562	in each case they were a goal down .
+test	p225	p225_156	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_156_mic1.flac	0	87990	i would like to see the figures for the second quarter .
+test	p225	p225_196	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_196_mic1.flac	0	74829	i think , therefore i am ?
+test	p225	p225_221	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_221_mic1.flac	0	65024	it's all change at kilmarnock .
+test	p225	p225_191	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_191_mic1.flac	256	55777	people will ask about us .
+test	p225	p225_220	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_220_mic1.flac	0	100647	he would discuss the peace process in northern ireland .
+test	p225	p225_193	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_193_mic1.flac	0	71160	it's very difficult to find a buyer .
+test	p225	p225_192	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_192_mic1.flac	0	88320	however , this idea is never developed .
+test	p225	p225_225	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_225_mic1.flac	0	54952	it is good for our team .
+test	p225	p225_224	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_224_mic1.flac	256	102656	he said that healthy eating was high on the council agenda .
+test	p225	p225_212	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_212_mic1.flac	2048	79104	after that nothing could save him .
+test	p225	p225_208	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_208_mic1.flac	256	62954	you are a great player .
+test	p225	p225_210	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_210_mic1.flac	0	73249	scotland will play its part .
+test	p225	p225_211	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_211_mic1.flac	768	83712	he added that he was very sad about o neill .
+test	p225	p225_201	VCTK-Corpus-0.92/wav48_silence_trimmed/p225/p225_201_mic1.flac	6400	97792	the early goal was a shock to the system for hearts .
+enrol	p234	p234_205	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_205_mic1.flac	0	46102	was it the wife ?
+enrol	p234	p234_212	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_212_mic1.flac	256	90237	it wasn't a penalty , it was outside the area .
+enrol	p234	p234_204	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_204_mic1.flac	0	53333	are you going to win ?
+enrol	p234	p234_213	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_213_mic1.flac	0	97402	equally , he is grateful to have survived the cull .
+enrol	p234	p234_203	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_203_mic1.flac	0	58345	we can take the city .
+enrol	p234	p234_202	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_202_mic1.flac	0	104553	yet the performance was not entirely convincing .
+enrol	p234	p234_319	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_319_mic1.flac	0	80954	it all started with a visiting rugby club .
+enrol	p234	p234_201	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_201_mic1.flac	0	80940	they have to get that sorted .
+enrol	p234	p234_318	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_318_mic1.flac	0	81973	the existing structure is in trouble .
+enrol	p234	p234_200	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_200_mic1.flac	0	114726	at the top level , the salaries are far too high .
+enrol	p234	p234_311	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_311_mic1.flac	0	58458	it has to be enforced .
+enrol	p234	p234_310	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_310_mic1.flac	0	74558	scotland won by six wickets .
+enrol	p234	p234_313	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_313_mic1.flac	0	53376	every one is a winner .
+enrol	p234	p234_312	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_312_mic1.flac	0	42111	and we can do it .
+enrol	p234	p234_315	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_315_mic1.flac	0	51285	they have set the standard .
+enrol	p234	p234_314	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_314_mic1.flac	0	97816	drugs are used a lot at the fishing , not just cannabis .
+enrol	p234	p234_317	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_317_mic1.flac	0	91231	it is a crisis of human rights , a crisis of leadership .
+enrol	p234	p234_316	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_316_mic1.flac	0	72216	this is a major property in edinburgh .
+enrol	p234	p234_360	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_360_mic1.flac	0	93189	they included certain insurance policies , and his share of the house .
+test	p234	p234_276	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_276_mic1.flac	0	76846	the performance continues to improve .
+test	p234	p234_277	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_277_mic1.flac	0	60430	that would be a danger .
+test	p234	p234_274	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_274_mic1.flac	0	86156	so far , the problems have occurred in the us .
+test	p234	p234_275	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_275_mic1.flac	0	77568	the statement contained no surprises .
+test	p234	p234_269	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_269_mic1.flac	0	91482	there is a world of difference .
+test	p234	p234_272	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_272_mic1.flac	0	80665	we want this place to work .
+test	p234	p234_268	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_268_mic1.flac	0	92174	then was the summer of their discontent .
+test	p234	p234_273	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_273_mic1.flac	0	63562	clearly , the stakes are high .
+test	p234	p234_270	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_270_mic1.flac	0	123957	this would indicate a surge in inflation was unlikely .
+test	p234	p234_271	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_271_mic1.flac	256	65628	well , it was certainly different .
+test	p234	p234_218	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_218_mic1.flac	0	81954	last night , the company could not be contacted .
+test	p234	p234_261	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_261_mic1.flac	0	102708	anyway , the job will be part time .
+test	p234	p234_219	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_219_mic1.flac	0	101371	i got a great response from the players , as i had expected .
+test	p234	p234_260	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_260_mic1.flac	0	95381	they are difficult awards to decide .
+test	p234	p234_263	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_263_mic1.flac	0	116129	however , dundee deserved to win this game .
+test	p234	p234_278	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_278_mic1.flac	0	77952	frankly , we were lucky to get second .
+test	p234	p234_262	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_262_mic1.flac	0	61513	his second was a beauty .
+test	p234	p234_214	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_214_mic1.flac	0	57439	this is an interesting link .
+test	p234	p234_279	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_279_mic1.flac	0	103478	however , no further action was taken by police .
+test	p234	p234_265	VCTK-Corpus-0.92/wav48_silence_trimmed/p234/p234_265_mic1.flac	0	117713	investors were also concerned about margin pressure .
+enrol	p266	p266_354	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_354_mic1.flac	0	80938	both of those promises have already been honoured .
+enrol	p266	p266_424	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_424_mic1.flac	0	61462	i chose to make a film .
+enrol	p266	p266_395	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_395_mic1.flac	0	91188	he repeated his call for an inquiry into the police response .
+enrol	p266	p266_381	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_381_mic1.flac	0	64640	he's delighted , too , with the new premises .
+enrol	p266	p266_355	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_355_mic1.flac	0	81986	you must have a government and a good civil service .
+enrol	p266	p266_396	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_396_mic1.flac	0	54287	it was a breathtaking moment .
+enrol	p266	p266_380	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_380_mic1.flac	0	55337	colour was at the core of his life .
+enrol	p266	p266_356	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_356_mic1.flac	0	56069	yet he left a few days later .
+enrol	p266	p266_397	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_397_mic1.flac	0	75801	so , in a sense , it was a government subsidy .
+enrol	p266	p266_387	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_387_mic1.flac	0	86097	building an underground , for example , has proved a nightmare .
+enrol	p266	p266_357	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_357_mic1.flac	0	55316	you have to rely on each other .
+enrol	p266	p266_347	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_347_mic1.flac	0	86181	the man was obviously desperate to get away from the police .
+enrol	p266	p266_398	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_398_mic1.flac	0	54354	what happened in the summer ?
+enrol	p266	p266_386	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_386_mic1.flac	0	99346	star and producer were in agreement about their opinion of the director .
+enrol	p266	p266_318	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_318_mic1.flac	0	48179	you may have a short memory .
+enrol	p266	p266_350	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_350_mic1.flac	0	56336	i believe the gap is nearly there .
+enrol	p266	p266_346	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_346_mic1.flac	0	40060	it is long gone .
+enrol	p266	p266_399	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_399_mic1.flac	0	83025	thankfully , no one on the bus is too badly hurt .
+enrol	p266	p266_385	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_385_mic1.flac	0	75848	since then , he has played no active part in the company .
+enrol	p266	p266_319	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_319_mic1.flac	0	59424	the problems began a long time ago .
+enrol	p266	p266_351	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_351_mic1.flac	0	100416	rangers can expect a physical battle in the national stadium tonight .
+test	p266	p266_404	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_404_mic1.flac	0	52265	it's an absolute nonsense .
+test	p266	p266_405	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_405_mic1.flac	0	45184	i knew the script .
+test	p266	p266_406	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_406_mic1.flac	0	56439	they were kept there for a summer .
+test	p266	p266_407	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_407_mic1.flac	0	58422	the weekly average was three hours .
+test	p266	p266_417	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_417_mic1.flac	0	97624	the shareholders will vote to wind up the company on friday morning .
+test	p266	p266_400	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_400_mic1.flac	0	55319	but , in fact , the reverse is true .
+test	p266	p266_416	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_416_mic1.flac	0	110661	senior management in scotland threw its weight behind the orchestra .
+test	p266	p266_401	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_401_mic1.flac	0	47124	emotions were complex .
+test	p266	p266_415	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_415_mic1.flac	0	50295	he was really great .
+test	p266	p266_402	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_402_mic1.flac	0	74773	he sees a difference in the style of the two teams .
+test	p266	p266_414	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_414_mic1.flac	0	53284	but we finished the show .
+test	p266	p266_403	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_403_mic1.flac	0	34941	so i did .
+test	p266	p266_413	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_413_mic1.flac	0	80940	mrs thatcher was in the right place , at the right time .
+test	p266	p266_412	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_412_mic1.flac	0	81752	in that case , we would be prepared to defend ourselves .
+test	p266	p266_411	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_411_mic1.flac	0	95277	the visual arts committee took this decision in december .
+test	p266	p266_410	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_410_mic1.flac	0	41992	he got his degree .
+test	p266	p266_408	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_408_mic1.flac	0	56365	relief was beyond belief .
+test	p266	p266_409	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_409_mic1.flac	0	97280	quality meat scotland was vigorous in its defence of the labelling .
+test	p266	p266_422	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_422_mic1.flac	0	54343	it looked like a war zone .
+test	p266	p266_423	VCTK-Corpus-0.92/wav48_silence_trimmed/p266/p266_423_mic1.flac	0	68499	i've invented a village in east lothian .
+enrol	p294	p294_281	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_281_mic1.flac	512	74229	i've never seen them down here .
+enrol	p294	p294_347	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_347_mic1.flac	0	66486	it's just not our biggest problem .
+enrol	p294	p294_357	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_357_mic1.flac	0	65039	he completely loses control .
+enrol	p294	p294_367	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_367_mic1.flac	0	79879	cooking is intricate and complex .
+enrol	p294	p294_337	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_337_mic1.flac	0	72365	that period was a struggle .
+enrol	p294	p294_280	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_280_mic1.flac	0	65761	it was one in the afternoon .
+enrol	p294	p294_348	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_348_mic1.flac	0	88064	the result could be all down to turnout .
+enrol	p294	p294_356	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_356_mic1.flac	0	72678	so far he has not done so .
+enrol	p294	p294_364	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_364_mic1.flac	256	78536	i've got to provide for my family .
+enrol	p294	p294_336	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_336_mic1.flac	0	89704	holiday was certainly no stranger to bigotry .
+enrol	p294	p294_283	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_283_mic1.flac	0	69309	this is our unfinished business .
+enrol	p294	p294_349	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_349_mic1.flac	0	66305	i'm not going to change from it .
+enrol	p294	p294_355	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_355_mic1.flac	0	75576	the support of britain is assumed .
+enrol	p294	p294_365	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_365_mic1.flac	0	64849	such debate is pointless .
+enrol	p294	p294_379	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_379_mic1.flac	256	74616	he edited the press release .
+enrol	p294	p294_331	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_331_mic1.flac	512	66573	i'm so happy that she did .
+enrol	p294	p294_282	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_282_mic1.flac	0	91785	for some , it might not make too much difference .
+enrol	p294	p294_354	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_354_mic1.flac	0	61578	we didn't mean to kill him .
+enrol	p294	p294_362	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_362_mic1.flac	0	56664	europe is a bonus .
+enrol	p294	p294_378	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_378_mic1.flac	0	61310	there could be a way back .
+enrol	p294	p294_330	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_330_mic1.flac	0	77584	he wants to play in the champions league .
+test	p294	p294_208	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_208_mic1.flac	0	61247	this club is perfect for me .
+test	p294	p294_292	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_292_mic1.flac	0	78498	this could also affect the sentencing .
+test	p294	p294_288	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_288_mic1.flac	0	66989	a great deal was achieved .
+test	p294	p294_340	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_340_mic1.flac	0	85760	downing street defended the scale of the awards .
+test	p294	p294_293	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_293_mic1.flac	0	84169	that case has still not been settled .
+test	p294	p294_341	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_341_mic1.flac	0	97771	anything can happen at any moment .
+test	p294	p294_258	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_258_mic1.flac	0	65227	they are in care for a reason .
+test	p294	p294_290	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_290_mic1.flac	0	78595	it's a blunt instrument anyway .
+test	p294	p294_342	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_342_mic1.flac	0	77530	she is an imposing presence .
+test	p294	p294_259	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_259_mic1.flac	768	82587	a scotsman has to defend his castle .
+test	p294	p294_291	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_291_mic1.flac	0	71468	there did not need to be a miracle .
+test	p294	p294_285	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_285_mic1.flac	0	87467	he had asked if they had the script .
+test	p294	p294_343	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_343_mic1.flac	0	72184	there are moments of joy in politics .
+test	p294	p294_353	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_353_mic1.flac	0	56386	they had to explain it .
+test	p294	p294_296	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_296_mic1.flac	0	66820	it just would not work .
+test	p294	p294_284	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_284_mic1.flac	0	77641	this is our chance in northern ireland .
+test	p294	p294_344	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_344_mic1.flac	0	60224	is a drug dealer ?
+test	p294	p294_352	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_352_mic1.flac	0	63496	they are not falling now .
+test	p294	p294_297	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_297_mic1.flac	0	75859	the acting left a lot to be desired .
+test	p294	p294_287	VCTK-Corpus-0.92/wav48_silence_trimmed/p294/p294_287_mic1.flac	0	76471	this could take a few days .
+enrol	p226	p226_019	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_019_mic1.flac	0	180489	since then physicists have found that it is not reflection , but refraction by the raindrops which causes the rainbows .
+enrol	p226	p226_074	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_074_mic1.flac	0	78037	you need a trademark .
+enrol	p226	p226_006	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_006_mic1.flac	0	157099	when the sunlight strikes raindrops in the air , they act as a prism and form a rainbow .
+enrol	p226	p226_018	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_018_mic1.flac	0	150604	aristotle thought that the rainbow was caused by reflection of the sun's rays by the rain .
+enrol	p226	p226_077	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_077_mic1.flac	512	79820	tommy is not a problem .
+enrol	p226	p226_007	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_007_mic1.flac	256	133500	the rainbow is a division of white light into many beautiful colors .
+enrol	p226	p226_017	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_017_mic1.flac	0	96000	others have tried to explain the phenomenon physically .
+enrol	p226	p226_076	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_076_mic1.flac	0	68852	help is needed .
+enrol	p226	p226_016	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_016_mic1.flac	0	197056	the norsemen considered the rainbow as a bridge over which the gods passed from earth to their home in the sky .
+enrol	p226	p226_001	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_001_mic1.flac	2304	66816	please call stella .
+enrol	p226	p226_015	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_015_mic1.flac	512	153224	the greeks used to imagine that it was a sign from the gods to foretell war or heavy rain .
+enrol	p226	p226_002	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_002_mic1.flac	0	103528	ask her to bring these things with her from the store .
+test	p226	p226_146	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_146_mic1.flac	0	134622	it is not satisfied with the standard of fire safety provisions .
+test	p226	p226_130	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_130_mic1.flac	0	83388	i thought it was a fantastic game .
+test	p226	p226_186	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_186_mic1.flac	0	89384	it just came into my head that day .
+test	p226	p226_131	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_131_mic1.flac	0	50879	i was furious .
+test	p226	p226_181	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_181_mic1.flac	0	45179	i've been there .
+test	p226	p226_066	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_066_mic1.flac	0	55229	art is extra .
+test	p226	p226_132	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_132_mic1.flac	0	76207	child abuse is a dreadful thing .
+test	p226	p226_180	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_180_mic1.flac	1024	95232	i have the first six months of next season to prove myself .
+test	p226	p226_067	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_067_mic1.flac	0	54799	it's a matter of balance .
+test	p226	p226_133	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_133_mic1.flac	0	77476	she really suffered for her art .
+test	p226	p226_183	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_183_mic1.flac	0	82616	i have no sympathy with her at all .
+test	p226	p226_064	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_064_mic1.flac	0	73009	it is not great art .
+test	p226	p226_065	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_065_mic1.flac	0	80762	you do not change overnight .
+test	p226	p226_079	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_079_mic1.flac	0	51308	neither it is .
+test	p226	p226_062	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_062_mic1.flac	256	77266	this is a scheme that has a lot of potential .
+test	p226	p226_078	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_078_mic1.flac	0	56442	there could be a way back .
+test	p226	p226_063	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_063_mic1.flac	0	59171	it's a real challenge .
+test	p226	p226_060	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_060_mic1.flac	0	45758	it is unique .
+test	p226	p226_061	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_061_mic1.flac	512	103650	it is not a process which can be completed overnight .
+test	p226	p226_008	VCTK-Corpus-0.92/wav48_silence_trimmed/p226/p226_008_mic1.flac	256	216244	these take the shape of a long round arch , with its path high above , and its two ends apparently beyond the horizon .
+enrol	p237	p237_117	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_117_mic1.flac	0	82966	this is a scheme that has a lot of potential .
+enrol	p237	p237_177	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_177_mic1.flac	0	64552	the release attracted little attention .
+enrol	p237	p237_167	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_167_mic1.flac	256	81948	hopefully , we can learn from our mistakes .
+enrol	p237	p237_118	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_118_mic1.flac	0	81664	on this showing , they should stick with the lads .
+enrol	p237	p237_174	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_174_mic1.flac	0	89630	i looked again at its vision for a scottish parliament .
+enrol	p237	p237_166	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_166_mic1.flac	0	82615	the weather affected the other two games in fife .
+enrol	p237	p237_119	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_119_mic1.flac	0	94413	until the weekend he was minister for social justice .
+enrol	p237	p237_175	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_175_mic1.flac	0	87156	yet it is unlikely to be either full , or final .
+enrol	p237	p237_161	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_161_mic1.flac	0	102685	we also enjoyed a lot of support .
+enrol	p237	p237_160	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_160_mic1.flac	0	91648	last night he was due to hold talks with arafat .
+enrol	p237	p237_163	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_163_mic1.flac	0	62722	we are now up against it .
+enrol	p237	p237_178	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_178_mic1.flac	0	80122	waiting times for these services are too long .
+enrol	p237	p237_162	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_162_mic1.flac	0	107520	it's a problem but it cannot become an excuse .
+enrol	p237	p237_179	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_179_mic1.flac	0	52344	he was a crazy man .
+enrol	p237	p237_169	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_169_mic1.flac	0	112559	councillors are expected to take a decision within the next few weeks .
+enrol	p237	p237_168	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_168_mic1.flac	0	77799	they should stop the bombing .
+enrol	p237	p237_051	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_051_mic1.flac	0	48758	that should do it .
+enrol	p237	p237_149	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_149_mic1.flac	0	65664	she died at her home .
+test	p237	p237_207	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_207_mic1.flac	0	79357	he was also married with two children .
+test	p237	p237_217	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_217_mic1.flac	0	64042	he is slightly confused .
+test	p237	p237_227	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_227_mic1.flac	256	72640	you have to do your research .
+test	p237	p237_277	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_277_mic1.flac	0	96078	the work between the musicians and the fire is very important .
+test	p237	p237_216	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_216_mic1.flac	0	62545	it is a gamble .
+test	p237	p237_224	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_224_mic1.flac	0	109146	however , dundee deserved to win this game .
+test	p237	p237_276	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_276_mic1.flac	0	63894	it is also very valuable .
+test	p237	p237_215	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_215_mic1.flac	0	100390	failure to react to each one could mean a disaster .
+test	p237	p237_225	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_225_mic1.flac	0	114039	on a technical level , they were not afraid to play good football .
+test	p237	p237_271	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_271_mic1.flac	0	106214	it is fantastic that other women will be able to benefit .
+test	p237	p237_214	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_214_mic1.flac	0	58007	there was an e mail .
+test	p237	p237_222	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_222_mic1.flac	0	71818	by hard work , is the answer .
+test	p237	p237_270	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_270_mic1.flac	0	75816	special measures were needed .
+test	p237	p237_223	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_223_mic1.flac	256	67802	the fbi could become involved .
+test	p237	p237_273	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_273_mic1.flac	0	85597	blair is very positive at european councils .
+test	p237	p237_220	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_220_mic1.flac	0	77480	i had decided to quit the show .
+test	p237	p237_272	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_272_mic1.flac	0	65066	this is a big club .
+test	p237	p237_221	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_221_mic1.flac	0	99051	i do not want to have a fight with mr hastings .
+test	p237	p237_110	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_110_mic1.flac	0	70769	further protests are likely .
+test	p237	p237_111	VCTK-Corpus-0.92/wav48_silence_trimmed/p237/p237_111_mic1.flac	0	51513	it's in his blood .
+enrol	p345	p345_354	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_354_mic1.flac	0	80908	i've never felt affection for emu .
+enrol	p345	p345_325	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_325_mic1.flac	0	72397	i am very happy with him .
+enrol	p345	p345_355	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_355_mic1.flac	0	49225	everything is up for grabs .
+enrol	p345	p345_324	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_324_mic1.flac	0	60999	but could it afford to run it ?
+enrol	p345	p345_356	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_356_mic1.flac	256	59961	we had a good time .
+enrol	p345	p345_327	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_327_mic1.flac	0	69632	her body was found on monday morning .
+enrol	p345	p345_357	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_357_mic1.flac	0	87122	i was utterly hopeless at it , it must be said .
+enrol	p345	p345_347	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_347_mic1.flac	0	64549	i made a big mistake .
+enrol	p345	p345_326	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_326_mic1.flac	0	59276	i was waiting for that question .
+enrol	p345	p345_350	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_350_mic1.flac	0	48150	i am very happy .
+enrol	p345	p345_346	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_346_mic1.flac	0	66048	spent three months alone at sea .
+enrol	p345	p345_329	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_329_mic1.flac	768	71748	his father said , my son was lucky .
+enrol	p345	p345_351	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_351_mic1.flac	0	67211	there was no discussion about it .
+enrol	p345	p345_345	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_345_mic1.flac	0	94208	but something has been lost in the translation .
+enrol	p345	p345_328	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_328_mic1.flac	512	63602	i am not against a further inquiry .
+enrol	p345	p345_352	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_352_mic1.flac	0	66623	three hours later , the man was free .
+enrol	p345	p345_344	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_344_mic1.flac	768	61687	we live in shorthand .
+enrol	p345	p345_353	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_353_mic1.flac	0	66667	it was a very big win for us .
+enrol	p345	p345_343	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_343_mic1.flac	0	59136	no one would believe him .
+enrol	p345	p345_342	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_342_mic1.flac	0	61478	he is already in place .
+enrol	p345	p345_341	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_341_mic1.flac	0	59904	this is his first movie .
+enrol	p345	p345_340	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_340_mic1.flac	256	60875	now it was serious .
+test	p345	p345_030	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_030_mic1.flac	256	66603	the farmer is called an idiot .
+test	p345	p345_033	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_033_mic1.flac	0	87950	it's a lot of pressure on me .
+test	p345	p345_032	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_032_mic1.flac	0	54546	i am prepared to step down .
+test	p345	p345_044	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_044_mic1.flac	0	61902	who wants to be a millionaire ?
+test	p345	p345_035	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_035_mic1.flac	2048	78336	it is too pretty , it is too small .
+test	p345	p345_045	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_045_mic1.flac	512	78849	we would certainly consider the proposals .
+test	p345	p345_059	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_059_mic1.flac	0	77890	they were willing us to get a second .
+test	p345	p345_034	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_034_mic1.flac	0	79010	we had to laugh .
+test	p345	p345_046	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_046_mic1.flac	256	76831	i haven't enjoyed the last couple of years .
+test	p345	p345_058	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_058_mic1.flac	0	63422	i've never seen anything like it .
+test	p345	p345_037	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_037_mic1.flac	0	72761	i was completely knackered .
+test	p345	p345_047	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_047_mic1.flac	0	82951	his record with england was not good .
+test	p345	p345_057	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_057_mic1.flac	0	73071	he was between people and god .
+test	p345	p345_036	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_036_mic1.flac	0	101979	we're in a state of shock and disbelief .
+test	p345	p345_040	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_040_mic1.flac	0	86033	rangers are struggling and their team have injuries .
+test	p345	p345_056	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_056_mic1.flac	0	84080	we expect them to deliver for us .
+test	p345	p345_041	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_041_mic1.flac	0	65722	you've got to be vigilant .
+test	p345	p345_055	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_055_mic1.flac	0	77543	others said he had gone too far .
+test	p345	p345_042	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_042_mic1.flac	0	79146	you can see how he made his money .
+test	p345	p345_054	VCTK-Corpus-0.92/wav48_silence_trimmed/p345/p345_054_mic1.flac	0	75820	we will be paying agency rates .
+enrol	p251	p251_118	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_118_mic1.flac	0	47225	it is rubbish .
+enrol	p251	p251_119	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_119_mic1.flac	0	90389	this is the first big idea of the scottish parliament election .
+enrol	p251	p251_132	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_132_mic1.flac	0	58259	government will intervene .
+enrol	p251	p251_133	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_133_mic1.flac	0	107636	everyone is in favour of the need for welfare reform in general .
+enrol	p251	p251_130	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_130_mic1.flac	0	57452	we had a reunion last week .
+enrol	p251	p251_189	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_189_mic1.flac	0	59806	people will ask about us .
+enrol	p251	p251_109	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_109_mic1.flac	0	54339	you had better believe it .
+enrol	p251	p251_131	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_131_mic1.flac	256	72744	if not , a deal could take many months .
+enrol	p251	p251_188	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_188_mic1.flac	0	73231	suddenly , the rugby world had changed .
+enrol	p251	p251_108	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_108_mic1.flac	0	49280	i came to complete .
+enrol	p251	p251_136	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_136_mic1.flac	0	65686	ms mcneill was killed on impact .
+enrol	p251	p251_187	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_187_mic1.flac	256	82856	it was only later that the condition was diagnosed .
+enrol	p251	p251_137	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_137_mic1.flac	0	107043	we are currently consulting with a wide range of interested parties .
+enrol	p251	p251_064	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_064_mic1.flac	0	102093	an appeal against the sentence was dismissed the following year .
+enrol	p251	p251_186	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_186_mic1.flac	0	60714	i cannot say too much about them .
+enrol	p251	p251_134	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_134_mic1.flac	512	106816	nobody will know the feeling of the branches until october .
+enrol	p251	p251_065	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_065_mic1.flac	0	73832	and if he hadn't become a musician ?
+enrol	p251	p251_185	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_185_mic1.flac	0	65548	we want to help them through it .
+enrol	p251	p251_135	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_135_mic1.flac	0	77152	mr hall is believed to have a broken leg .
+enrol	p251	p251_066	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_066_mic1.flac	0	45267	he was popular .
+test	p251	p251_211	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_211_mic1.flac	0	80128	we're not seeing an image of the person , he said .
+test	p251	p251_210	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_210_mic1.flac	0	111413	some realism was needed about time , resources and management .
+test	p251	p251_161	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_161_mic1.flac	0	65010	eight months later , he was dead .
+test	p251	p251_160	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_160_mic1.flac	0	90939	i have tonight resigned as a member of the european commission .
+test	p251	p251_163	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_163_mic1.flac	0	102336	however , the french government has a major dilemma on its hands .
+test	p251	p251_162	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_162_mic1.flac	0	67654	we have to move forward .
+test	p251	p251_114	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_114_mic1.flac	0	106145	it's also important that they are not seen as a soft option .
+test	p251	p251_165	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_165_mic1.flac	512	112384	it's hard enough for a father , anyway , and i was forever grateful .
+test	p251	p251_115	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_115_mic1.flac	0	65792	maybe this battle has been .
+test	p251	p251_164	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_164_mic1.flac	0	49900	tell it like it was ?
+test	p251	p251_116	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_116_mic1.flac	0	57784	i joined a group .
+test	p251	p251_167	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_167_mic1.flac	0	60747	you are not going in blind .
+test	p251	p251_117	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_117_mic1.flac	0	51277	does this mean .
+test	p251	p251_107	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_107_mic1.flac	0	63720	it had been played at festivals .
+test	p251	p251_166	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_166_mic1.flac	0	95232	by then , however , both men were already in the us .
+test	p251	p251_110	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_110_mic1.flac	0	44065	i was angry .
+test	p251	p251_106	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_106_mic1.flac	0	53248	he was jailed for a year .
+test	p251	p251_169	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_169_mic1.flac	0	77531	last weekend in germany , he missed the cut .
+test	p251	p251_111	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_111_mic1.flac	0	63329	the fire was above the hole .
+test	p251	p251_105	VCTK-Corpus-0.92/wav48_silence_trimmed/p251/p251_105_mic1.flac	0	71321	i was fighting for my life , i thought .

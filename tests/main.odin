@@ -140,6 +140,14 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	speak_test()
 	free_all(context.temp_allocator)
+	eval_scores_test()
+	free_all(context.temp_allocator)
+	eval_f0_errors_test()
+	free_all(context.temp_allocator)
+	eval_benchmark_test()
+	free_all(context.temp_allocator)
+	eval_trials_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)

@@ -1,7 +1,7 @@
 // End-to-end test of the command-line tool: builds a data root of tiny models
 // and generated recordings in a temporary folder, then runs the skald binary
 // through the user's flows (record --check, prepare, train, clone,
-// bundle-info, bundle, say) and checks their exit codes and outputs.
+// bundle-info, bundle, say, eval) and checks their exit codes and outputs.
 //
 //     odin build cmd/skald -out:build/skald
 //     odin run cli_tests -- build/skald
@@ -145,6 +145,9 @@ make_root :: proc(root: string) -> bool {
 	for d in ([]string{"cmudict", "runs/g2p", "runs/speaker", "runs/acoustic_multi", "runs/vocoder", "runs/ci_acoustic"}) {
 		if os.make_directory_all(join(root, d)) != nil {return false}
 	}
+	// the same tiny models every run: unseeded, an untrained duration
+	// predictor sometimes gives a short sentence a single frame (no audio)
+	rand.reset(1)
 	if os.write_entire_file(join(root, "cmudict", "cmudict.dict"), transmute([]u8)string(CLI_DICT)) != nil {return false}
 	g := text.g2p_model_new(G2P_CLI)
 	defer text.g2p_model_free(&g)
@@ -199,6 +202,26 @@ make_takes :: proc(dir: string) -> bool {
 		if os.write_entire_file(join(dir, fmt.tprintf("%s.txt", id)), transmute([]u8)txt) != nil {return false}
 	}
 	return true
+}
+
+BENCH_TESTS :: 4
+
+// A benchmark list (skald/eval/benchmark.odin) of the takes: speaker ci
+// (enrolment ci_0001-ci_0003, test ci_0011-ci_0012) and a second speaker ci2
+// (enrolment ci_0004-ci_0005, test ci_0013-ci_0014) for non-target trials.
+write_bench_list :: proc(path: string) -> bool {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "# cli_tests\nrole\tspeaker\tid\taudio\tstart\tend\ttext\n")
+	Row :: struct {
+		role, speaker: string,
+		take:          int,
+	}
+	rows := []Row{{"enrol", "ci", 1}, {"enrol", "ci", 2}, {"enrol", "ci", 3}, {"test", "ci", 11}, {"test", "ci", 12}, {"enrol", "ci2", 4}, {"enrol", "ci2", 5}, {"test", "ci2", 13}, {"test", "ci2", 14}}
+	for r in rows {
+		id := fmt.tprintf("ci_%04d", r.take)
+		fmt.sbprintf(&b, "%s\t%s\t%s\trecordings/ci/%s.wav\t0\t0\t%s\n", r.role, r.speaker, id, id, CLI_PROMPTS[(r.take - 1) % len(CLI_PROMPTS)])
+	}
+	return os.write_entire_file(path, b.buf[:]) == nil
 }
 
 Run :: struct {
@@ -336,6 +359,39 @@ main :: proc() {
 		}
 	}
 	expect(run(exe, root, "say", "Hello."), 2, "say without --voice")
+
+	// eval: a benchmark list of the takes (two speakers, so there is an EER),
+	// scored with the cloned voice, then the recordings against themselves
+	list := join(root, "bench.tsv")
+	if !write_bench_list(list) {
+		check(false, "cannot write %s", list)
+	} else {
+		ev := join(root, "eval")
+		r = run(exe, root, "eval", list, "--voice", fmt.tprintf("ci=%s", bundle), "-o", ev)
+		if expect(r, 0, "eval (synthesis)") {
+			check(strings.contains(r.output, "real-time factor") && strings.contains(r.output, "EER"), "eval output:\n%s", r.output)
+			check_wav(join(ev, "ci", "ci_0011.wav"), "eval")
+			check(os.is_file(join(ev, "sentences.tsv")) && os.is_file(join(ev, "summary.txt")) && os.is_file(join(ev, "enrol", "ci2.wav")), "eval wrote no sentences.tsv, summary.txt or enrol/ci2.wav")
+		}
+		self := join(root, "eval_self")
+		r = run(exe, root, "eval", list, "--wavs", rec, "-o", self)
+		if expect(r, 0, "eval (--wavs, the recordings themselves)") {
+			b, err := os.read_entire_file(join(self, "sentences.tsv"), context.temp_allocator)
+			rows := 0
+			zero := err == nil
+			if err == nil {
+				lines := strings.split_lines(strings.trim_space(string(b)), context.temp_allocator)
+				for l in lines[1:] {
+					f := strings.split(l, "\t", context.temp_allocator)
+					rows += 1
+					zero = zero && len(f) == 13 && f[2] == "0.0000" && f[4] == "0.000" && f[7] == "0.0000"
+				}
+			}
+			check(rows == BENCH_TESTS && zero, "the recordings against themselves: %d rows (want %d), all MCD, F0 RMSE and VDE zero: %v", rows, BENCH_TESTS, zero)
+		}
+		expect(run(exe, root, "eval", list), 2, "eval without --voice or --wavs")
+		expect(run(exe, root, "eval", list, "--voice", fmt.tprintf("nobody=%s", bundle)), 2, "eval with a speaker not in the list")
+	}
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)

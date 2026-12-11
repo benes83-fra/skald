@@ -2,7 +2,7 @@
 
 Voice cloning in Odin: text-to-speech models trained from scratch with [wotan](https://github.com/benes83-fra/wotan), cloned to a new voice from minutes of consented recordings. [SPEC.md](SPEC.md) describes the plan and its work packages.
 
-So far skald has its audio layer (WAV reading and writing, FLAC and MP3 decoding, resampling, loudness normalisation, silence trimming; [docs/audio_guide.md](docs/audio_guide.md)), its signal processing (FFT, STFT, log-mel features, F0 by pYIN, Griffin-Lim, DTW and mel-cepstral distortion; [docs/dsp_guide.md](docs/dsp_guide.md)), its English text front end (normalisation, CMUdict, a transformer G2P model trained with wotan; [docs/text_guide.md](docs/text_guide.md)), its data pipeline (dataset preparation into a feature store, splits and length-bucketed batches; [docs/data_guide.md](docs/data_guide.md)), its acoustic model (FastSpeech 2 with a learned aligner; [docs/acoustic_guide.md](docs/acoustic_guide.md)), its neural vocoder (Vocos, trained as a GAN; [docs/vocoder_guide.md](docs/vocoder_guide.md)), its speaker encoder (a GE2E d-vector model; [docs/speaker_guide.md](docs/speaker_guide.md)), and voice bundles: one `.skald` file per voice that `skald say` speaks with ([docs/voice_guide.md](docs/voice_guide.md)). The command-line tool records your voice, clones it into a bundle and speaks text in it; it also prepares datasets, trains every model and evaluates them.
+So far skald has its audio layer (WAV reading and writing, FLAC and MP3 decoding, resampling, loudness normalisation, silence trimming; [docs/audio_guide.md](docs/audio_guide.md)), its signal processing (FFT, STFT, log-mel features, F0 by pYIN, Griffin-Lim, DTW and mel-cepstral distortion; [docs/dsp_guide.md](docs/dsp_guide.md)), its English text front end (normalisation, CMUdict, a transformer G2P model trained with wotan; [docs/text_guide.md](docs/text_guide.md)), its data pipeline (dataset preparation into a feature store, splits and length-bucketed batches; [docs/data_guide.md](docs/data_guide.md)), its acoustic model (FastSpeech 2 with a learned aligner; [docs/acoustic_guide.md](docs/acoustic_guide.md)), its neural vocoder (Vocos, trained as a GAN; [docs/vocoder_guide.md](docs/vocoder_guide.md)), its speaker encoder (a GE2E d-vector model; [docs/speaker_guide.md](docs/speaker_guide.md)), voice bundles: one `.skald` file per voice that `skald say` speaks with ([docs/voice_guide.md](docs/voice_guide.md)), and an evaluation harness with fixed benchmark lists ([docs/evaluation_guide.md](docs/evaluation_guide.md)). The command-line tool records your voice, clones it into a bundle and speaks text in it; it also prepares datasets, trains every model and evaluates them.
 
 ## Requirements
 
@@ -52,6 +52,14 @@ skald bundle --voice clip.wav -o clip.skald            # a zero-shot voice from 
 skald bundle-info me.skald                # check a bundle and print its description
 ```
 
+Evaluating voices on a fixed benchmark list ([docs/evaluation_guide.md](docs/evaluation_guide.md)):
+
+```
+skald eval benchmarks/ljspeech.tsv --voice lj.skald             # MCD, F0 RMSE, voicing error, similarity, RTF
+skald eval benchmarks/vctk.tsv --voice p225=p225.skald --voice p226=p226.skald   # one voice per speaker; EER
+skald eval benchmarks/vctk.tsv --wavs other_system/            # score WAVs made elsewhere
+```
+
 Training and the steps behind those commands (`skald train acoustic|vocoder|speaker|g2p` runs the `*-train` commands):
 
 ```
@@ -99,15 +107,17 @@ LJSpeech, CMUdict, VCTK and the LibriTTS-R subsets dev-clean, test-clean, train-
 
 | Folder | Contents |
 |---|---|
-| `skald/` | the library packages (audio, DSP, text, data, models, training, inference, safety, evaluation as they are built) |
+| `skald/` | the library packages (audio, DSP, text, data, the models and their training, inference, evaluation) |
 | `cmd/skald/` | the command-line tool |
+| `benchmarks/` | the fixed benchmark lists of `skald eval` (LJSpeech and VCTK held-out sentences), made by `tools/make_benchmarks` |
 | `tests/` | CPU tests, one program; `tests/common/` holds code shared with the GPU tests |
 | `cli_tests/` | the command-line flows: runs the built `skald` binary on tiny models and generated recordings in a temporary data root |
 | `gpu_tests/` | GPU tests, a separate program because only it links wgpu-native |
 | `data_tests/` | tests on real datasets, a separate program because CI has no datasets |
 | `throughput/` | the S5 timing program: training steps of the planned models at three sizes (`odin run throughput -o:speed -- fs2 base gpu`); results in [docs/decisions/s5_throughput.md](docs/decisions/s5_throughput.md) |
-| `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md), [text](docs/text_guide.md), [data](docs/data_guide.md), [acoustic](docs/acoustic_guide.md), [vocoder](docs/vocoder_guide.md), [speaker encoder](docs/speaker_guide.md), [voices](docs/voice_guide.md)) |
-| `tools/ref/` | Python scripts that compute reference values for the tests (development only; plain `python` with torch 2.1.0) |
+| `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md), [text](docs/text_guide.md), [data](docs/data_guide.md), [acoustic](docs/acoustic_guide.md), [vocoder](docs/vocoder_guide.md), [speaker encoder](docs/speaker_guide.md), [voices](docs/voice_guide.md), [evaluation](docs/evaluation_guide.md)) |
+| `tools/ref/` | Python scripts that compute reference values for the tests, and the dev-only ECAPA and Whisper checks (development only; plain `python` with torch 2.1.0) |
+| `tools/make_benchmarks/` | rebuilds `benchmarks/` from the prepared datasets (`odin run tools/make_benchmarks -- benchmarks`) |
 | `wotan/` | the wotan submodule |
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs `tests`, `cli_tests` and `gpu_tests`, and builds `data_tests` on Windows, macOS (arm64) and Linux.
@@ -166,7 +176,11 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `tests` | `bundle_errors_test` | a flipped weight or checksum byte, a truncated, foreign or newer file are refused with their reason; a zero-shot voice without (or with a wrong-length) speaker embedding, a vocoder of other mel bands, a non-CMUdict dictionary and a wrong model file are refused |
 | `tests` | `sentence_spans_test` | text is split after . ? !, a long sentence after , ; : or else at a word boundary or a cut; the pauses between parts |
 | `tests` | `speak_test` | speaking a two-sentence text from a bundle equals the front end, acoustic model and vocoder run by hand per sentence, with the pauses |
-| `cli_tests` | (one program) | on tiny models and 14 generated takes, the built binary: `record --check`, `prepare user`, `train acoustic` (resuming a tiny checkpoint), `clone`, `bundle-info`, `say` (WAV and real-time factor), a zero-shot f64 `bundle` and `say` with it; a damaged bundle, `say` without `--voice`, a multi-speaker `bundle` without `--voice` and an unknown `train` model fail with their exit codes |
+| `tests` | `eval_scores_test` | the per-utterance scores of two harmonic glides (different timing, pitch range and level) equal a librosa/numpy computation: MCD-DTW and F0 RMSE (Hz, cents) within 1e-9, DTW path length, voiced pairs and voicing decision error exactly; a signal against itself scores zero |
+| `tests` | `eval_f0_errors_test` | F0 RMSE and voicing decision error on a hand-made path; no pair voiced in both gives NaN |
+| `tests` | `eval_benchmark_test` | benchmark lists parse into rows, roles and speakers; a wrong header, a short row, an unknown role, bad sample positions, an empty text or a repeated test id are refused with their line |
+| `tests` | `eval_trials_test` | enrolments and target / non-target trials by cosine |
+| `cli_tests` | (one program) | on tiny models and 14 generated takes, the built binary: `record --check`, `prepare user`, `train acoustic` (resuming a tiny checkpoint), `clone`, `bundle-info`, `say` (WAV and real-time factor), a zero-shot f64 `bundle` and `say` with it, `eval` of the cloned voice on a two-speaker list (WAVs, EER, RTF) and of the recordings against themselves with `--wavs` (all scores zero); a damaged bundle, `say` without `--voice`, a multi-speaker `bundle` without `--voice`, an unknown `train` model, `eval` without voices and with a speaker not in the list fail with their exit codes |
 | `gpu_tests` | `gpu_mlp_training_test` | the same steps on the GPU agree with torch to 1e-5 (the GPU computes in f32), with no CPU fallback |
 | `gpu_tests` | `gpu_g2p_parity_test` | the G2P parity run on the GPU agrees with torch to f32 precision (loss, gradient norms, the first 30 training losses), with no CPU fallback |
 | `gpu_tests` | `gpu_acoustic_parity_test` | the acoustic parity run on the GPU: the same durations, losses and gradient norms to f32 precision, the first 20 training losses, no CPU fallback |
@@ -178,6 +192,7 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `data_tests` | `libritts_audio_test` | on three LibriTTS-R dev-clean utterances: WAV samples equal soundfile's; resampling to 16 and 44.1 kHz equals scipy; loudness equals pyloudnorm; trim and split equal librosa |
 | `data_tests` | `flac_mp3_decode_test` | the same utterances, written as FLAC and MP3 by soundfile: the FLAC decodes to exactly the original WAV samples; the MP3 has soundfile's length, samples within 1e-4 and energy within 1e-5 of soundfile's decode |
 | `data_tests` | `dsp_speech_test` | on the same utterances: pYIN agrees with `librosa.pyin` on at least 98 % of voicing decisions and within 1 % on F0; log-mel equals librosa's (1e-10 relative); 32 Griffin-Lim iterations reach librosa's spectral convergence, and the MCD-DTW to the original equals the reference |
+| `data_tests` | `eval_speech_test` | on the same utterances: a recording against a copy slowed to 1.1 times its length, and two different speakers; MCD-DTW and path length equal the librosa/numpy computation, F0 RMSE within 1 % and voicing decision error within 0.01 (pYIN's voicing on real speech agrees with librosa's on at least 98 % of frames) |
 | `data_tests` | `cmudict_test` | the real CMUdict loads (over 120,000 words), known words have their pronunciations, the train/dev/test split has its 93/2/5 % shares, and a sentence converts fully |
 | `data_tests` | `ljspeech_prepare_test` | LJSpeech lists 13,100 utterances; preparing the first 48 stores exactly the S2 features of each WAV file, stopped after one shard and resumed gives identical files, batches have exact masks; the full preparation in `<root>/prepared/ljspeech` (`skald prepare ljspeech`) accounts for all 13,100 utterances and a sample of them equals the S2 features |
 | `data_tests` | `libritts_prepare_test` | LibriTTS-R dev-clean lists its utterances and 40 speakers; every 100th utterance is prepared with exactly the S2 features; the speaker split keeps speakers apart |
@@ -185,4 +200,4 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the tool, runs 
 | `data_tests` | `speaker_cache_data_test` | the speaker feature cache of LibriTTS-R dev-clean holds all 5,736 utterances of its 40 speakers; on the three utterances of `libritts_audio_test` the encoder's features equal librosa's after `scipy.signal.resample_poly` to 16 kHz (1e-10 relative; stored as float32, 1e-6) |
 | `data_tests` | `speaker_augment_data_test` | the encoder's mel-domain channel EQ, noise mixing and reverberation on a dev-clean utterance are much closer to the log-mel of the same done on audio than the clean log-mel is; `augment_window` keeps the energy and the floor |
 
-Reference values come from [tools/ref/mlp_step.py](tools/ref/mlp_step.py), [tools/ref/audio_ref.py](tools/ref/audio_ref.py) (which also writes the WAV fixtures in `tests/data/audio/`), [tools/ref/dsp_ref.py](tools/ref/dsp_ref.py), [tools/ref/g2p_ref.py](tools/ref/g2p_ref.py), [tools/ref/acoustic_ref.py](tools/ref/acoustic_ref.py), [tools/ref/take_ref.py](tools/ref/take_ref.py), [tools/ref/vocoder_ref.py](tools/ref/vocoder_ref.py), [tools/ref/speaker_ref.py](tools/ref/speaker_ref.py), [tools/ref/mel_inverse_ref.py](tools/ref/mel_inverse_ref.py), [tools/ref/bundle_ref.py](tools/ref/bundle_ref.py) (an independent reader of voice bundles, run on real bundles), and, for `data_tests`, [tools/ref/audio_data_ref.py](tools/ref/audio_data_ref.py), [tools/ref/dsp_data_ref.py](tools/ref/dsp_data_ref.py) and [tools/ref/speaker_data_ref.py](tools/ref/speaker_data_ref.py).
+Reference values come from [tools/ref/mlp_step.py](tools/ref/mlp_step.py), [tools/ref/audio_ref.py](tools/ref/audio_ref.py) (which also writes the WAV fixtures in `tests/data/audio/`), [tools/ref/dsp_ref.py](tools/ref/dsp_ref.py), [tools/ref/g2p_ref.py](tools/ref/g2p_ref.py), [tools/ref/acoustic_ref.py](tools/ref/acoustic_ref.py), [tools/ref/take_ref.py](tools/ref/take_ref.py), [tools/ref/vocoder_ref.py](tools/ref/vocoder_ref.py), [tools/ref/speaker_ref.py](tools/ref/speaker_ref.py), [tools/ref/mel_inverse_ref.py](tools/ref/mel_inverse_ref.py), [tools/ref/bundle_ref.py](tools/ref/bundle_ref.py) (an independent reader of voice bundles, run on real bundles), [tools/ref/eval_ref.py](tools/ref/eval_ref.py), and, for `data_tests`, [tools/ref/audio_data_ref.py](tools/ref/audio_data_ref.py), [tools/ref/dsp_data_ref.py](tools/ref/dsp_data_ref.py), [tools/ref/speaker_data_ref.py](tools/ref/speaker_data_ref.py) and [tools/ref/eval_ref.py](tools/ref/eval_ref.py) with the data root.

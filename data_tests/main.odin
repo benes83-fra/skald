@@ -50,6 +50,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	dsp_speech_test()
 	free_all(context.temp_allocator)
+	eval_speech_test()
+	free_all(context.temp_allocator)
 	cmudict_test()
 	free_all(context.temp_allocator)
 	ljspeech_prepare_test()

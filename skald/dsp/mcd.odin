@@ -36,6 +36,15 @@ mel_cepstrum :: proc(log_mel: Mel_Spectrogram, n_coeffs: int, allocator := conte
 // (10 / ln 10) sqrt(2 sum_k (a_k - b_k)^2). Values depend on the cepstrum
 // definition (see mel_cepstrum), so compare them only with each other.
 mcd_dtw :: proc(a, b: Mel_Spectrogram, n_coeffs := 25) -> (mcd_db: f64, path_length: int) {
+	mcd, path := mcd_dtw_path(a, b, n_coeffs, context.temp_allocator)
+	defer delete(path, context.temp_allocator)
+	return mcd, len(path)
+}
+
+// mcd_dtw, also returning the DTW path: pairs (frame of a, frame of b) from
+// (0, 0) to the last frames, allocated with `allocator` (empty, with a NaN
+// MCD, if either spectrogram has no frames).
+mcd_dtw_path :: proc(a, b: Mel_Spectrogram, n_coeffs := 25, allocator := context.allocator) -> (mcd_db: f64, path: [][2]int) {
 	assert(a.n_mels == b.n_mels && n_coeffs >= 2 && n_coeffs <= a.n_mels)
 	ca := mel_cepstrum(a, n_coeffs, context.temp_allocator)
 	defer delete(ca, context.temp_allocator)
@@ -52,15 +61,14 @@ mcd_dtw :: proc(a, b: Mel_Spectrogram, n_coeffs := 25) -> (mcd_db: f64, path_len
 	for t in 0 ..< b.frames {
 		copy(xb[t * dim:(t + 1) * dim], cb[t * n_coeffs + 1:(t + 1) * n_coeffs])
 	}
-	_, path := dtw(xa, a.frames, xb, b.frames, dim, context.temp_allocator)
-	defer delete(path, context.temp_allocator)
+	_, path = dtw(xa, a.frames, xb, b.frames, dim, allocator)
 	if len(path) == 0 {
-		return math.nan_f64(), 0
+		return math.nan_f64(), path
 	}
 	K := 10.0 / math.ln(f64(10))
 	s := 0.0
 	for p in path {
 		s += K * math.sqrt(f64(2)) * frame_distance(xa, xb, p[0], p[1], dim)
 	}
-	return s / f64(len(path)), len(path)
+	return s / f64(len(path)), path
 }

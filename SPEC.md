@@ -1,6 +1,6 @@
 # Skald: voice cloning in Odin on wotan
 
-Status (2026-12-11): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. S8 (speaker encoder) is done. S9 (multi-speaker acoustic model) is done: milestone M3 (zero-shot) is reached. S10 (cloning by adaptation, recording mode) is done: milestone M4 (voice cloning) is reached. S11 (consent and watermark) is optional and deferred. S12 (voice bundles and the user-facing CLI) is done locally; its CI run is open. Working name "skald" (Norse court poet), changeable.
+Status (2026-12-11): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. S8 (speaker encoder) is done. S9 (multi-speaker acoustic model) is done: milestone M3 (zero-shot) is reached. S10 (cloning by adaptation, recording mode) is done: milestone M4 (voice cloning) is reached. S11 (consent and watermark) is optional and deferred. S12 (voice bundles and the user-facing CLI) is done, CI green on all three platforms. S13 (evaluation harness) is done locally. Working name "skald" (Norse court poet), changeable.
 
 ## 1. Goal
 
@@ -447,11 +447,47 @@ Differences from the plan:
 - "Sentence-level batching" is sentence-by-sentence synthesis, not padded batches: memory stays bounded and the CPU already runs at 0.1 RTF.
 - The bundle also holds the G2P model and the dictionary, so a voice works without a data root.
 
-Open: green CI on all three platforms (`cli_tests` has only run on Windows); the cross-target type checks need the Linux and macOS miniaudio and wgpu libraries, which this machine lacks.
+CI is green on all three platforms (2026-12-11).
 
 **S13. Evaluation harness (S)**
 `skald eval`: MCD-DTW, F0 RMSE and voicing error, speaker cosine similarity, EER, RTF. Dev-only scripts in `tools/ref/` for Whisper WER and ECAPA similarity. A fixed benchmark list (LJSpeech and VCTK held-out sentences) so results are comparable across WPs.
 Accept: each metric matches a reference implementation (MCD vs pymcd-style computation, EER vs sklearn ROC) on fixed inputs.
+**Done locally** (2026-12-11):
+- **Package `skald/eval`:**
+  - `score_audio` scores synthesis against its recording. It computes MCD-DTW on the log-mel cepstra, and along the same DTW path the F0 RMSE in Hz and cents (pYIN, frames voiced in both) and the voicing decision error.
+  - It also handles speaker enrolments and verification trials for similarity and EER (`speaker.eer`), and benchmark lists.
+- **`skald eval LIST`:**
+  - It synthesises each test sentence with `--voice [SPEAKER=]FILE.skald`, or reads `--wavs DIR`.
+  - It reports per speaker and overall: MCD, F0 RMSE, VDE, S8 cosine to the speaker's enrolment, and the same for the recordings as the ceiling. With two or more enrolled speakers it adds the EER; for synthesis it adds the RTF.
+  - It writes the WAVs, `sentences.tsv` and `summary.txt`.
+  - Guide: [docs/evaluation_guide.md](docs/evaluation_guide.md).
+- **Benchmark lists** (`benchmarks/`, made by `tools/make_benchmarks` from the prepared datasets):
+  - `ljspeech.tsv`: 100 sentences of the acoustic model's validation split.
+  - `vctk.tsv`: the 20 held-out sentences of each of the 8 S10 benchmark speakers.
+  - Each speaker has about 60 s of enrolment recordings that are never test sentences.
+- **Dev-only check:** `tools/ref/eval_check.py` scores an output folder with ECAPA (similarity, EER) and Whisper (WER).
+- **Validation:**
+  - On two harmonic glides, MCD and F0 RMSE equal a librosa/numpy computation within 1e-9 (`tools/ref/eval_ref.py`). That computation uses `melspectrogram`, `scipy.fft.dct`, `sequence.dtw`, `pyin`, and the pymcd/Kubichek frame formula. Path length, voiced pairs and VDE are exactly equal.
+  - On LibriTTS-R speech (`data_tests`), MCD and the path are exact. F0 RMSE agrees within 1 % and VDE within 0.01, the limit of pYIN's voicing agreement on real speech.
+  - The EER is `speaker.eer`, checked against sklearn's ROC since S8.
+  - `cli_tests` runs `eval` on a tiny voice, and on the recordings against themselves, where all scores are 0.
+  - On the GPU the scores equal the CPU's to the printed digits.
+- **Baseline** (CPU; each run 2–3 min):
+
+| | LJSpeech | VCTK zero-shot | VCTK adapted (`decoder`) | VCTK recordings |
+|---|---|---|---|---|
+| MCD-DTW (dB) | 39.90 | 41.54 | 36.24 | |
+| F0 RMSE (Hz / cents) | 48.4 / 383 | 24.4 / 316 | 20.8 / 286 | |
+| VDE | 0.146 | 0.181 | 0.174 | |
+| S8 cosine same / other, EER | 0.628 / – | 0.742 / 0.098, 0.62% | 0.669 / 0.106, 1.52% | 0.768 / 0.118, 1.88% |
+| RTF (CPU) | 0.105 | 0.132 | 0.135 | |
+
+Differences from the plan, and findings:
+- **"pymcd-style" covers the frame formula, not pymcd's features.** pymcd computes WORLD/SPTK mel-cepstra (pyworld, pysptk); skald keeps the filterbank cepstrum decided in S2. Its values are comparable only with each other, and they are higher than S10's, which compared the acoustic model's mel with the prepared features rather than vocoded audio with the recording.
+- **The S8 encoder ranks zero-shot above adaptation**, the conditioning effect found in S9 and S10, so ECAPA (`eval_check.py`) remains the judge of similarity.
+- The zero-shot VCTK bundles use each speaker's 60-s enrolment embedding, not the 10-s clip of S10.
+- F0 RMSE is about 3 semitones (librosa gives the same on the WAVs). It is mostly intonation that differs from the reader's.
+- A seeding fix in `cli_tests`: unseeded tiny models sometimes gave a short zero-shot sentence a single frame, so no audio. That was an intermittent failure since S12.
 
 **S14. Documentation and an end-to-end example (S)**
 Guides: getting started (install on each OS), data preparation, training each model, cloning a voice, evaluation, safety design. One end-to-end example: prepare VCTK, adapt to one speaker, synthesise, evaluate, with honest results.
