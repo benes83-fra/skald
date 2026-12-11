@@ -60,6 +60,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	speaker_cache_data_test()
 	free_all(context.temp_allocator)
+	speaker_augment_data_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)

@@ -15,7 +15,7 @@ jobs:
           - os: windows-latest
             wgpu: wgpu-windows-x86_64-msvc-release
             exe: .exe
-          - os: macos-14
+          - os: macos-latest
             wgpu: wgpu-macos-aarch64-release
             exe: ""
           - os: ubuntu-latest
@@ -45,11 +45,12 @@ jobs:
             unzip -q wgpu.zip -d "$dest"
           fi
 
-      # vendor:miniaudio ships prebuilt for Windows only
+      # vendor:miniaudio ships prebuilt for Windows and macOS; on Linux it is
+      # built with the script that comes with it
       - name: miniaudio
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         shell: bash
-        run: make -C "$(odin root)/vendor/miniaudio/src"
+        run: sh "$(odin root)/vendor/miniaudio/src/build_miniaudio.sh"
 
       - name: Build the CLI
         shell: bash
