@@ -2,14 +2,16 @@
 
 Voice cloning in Odin: text-to-speech models trained from scratch with [wotan](https://github.com/benes83-fra/wotan), cloned to a new voice from minutes of consented recordings. [SPEC.md](SPEC.md) describes the plan and its work packages.
 
+**Start here:** [docs/getting_started.md](docs/getting_started.md) (install, build, first voice), [docs/training_guide.md](docs/training_guide.md) (downloads, the data root, training every model), [docs/example_vctk.md](docs/example_vctk.md) (an end-to-end run with results) and [docs/safety_guide.md](docs/safety_guide.md) (consent and misuse; read it before cloning anyone's voice).
+
 So far skald has its audio layer (WAV reading and writing, FLAC and MP3 decoding, resampling, loudness normalisation, silence trimming; [docs/audio_guide.md](docs/audio_guide.md)), its signal processing (FFT, STFT, log-mel features, F0 by pYIN, Griffin-Lim, DTW and mel-cepstral distortion; [docs/dsp_guide.md](docs/dsp_guide.md)), its English text front end (normalisation, CMUdict, a transformer G2P model trained with wotan; [docs/text_guide.md](docs/text_guide.md)), its data pipeline (dataset preparation into a feature store, splits and length-bucketed batches; [docs/data_guide.md](docs/data_guide.md)), its acoustic model (FastSpeech 2 with a learned aligner; [docs/acoustic_guide.md](docs/acoustic_guide.md)), its neural vocoder (Vocos, trained as a GAN; [docs/vocoder_guide.md](docs/vocoder_guide.md)), its speaker encoder (a GE2E d-vector model; [docs/speaker_guide.md](docs/speaker_guide.md)), voice bundles: one `.skald` file per voice that `skald say` speaks with ([docs/voice_guide.md](docs/voice_guide.md)), and an evaluation harness with fixed benchmark lists ([docs/evaluation_guide.md](docs/evaluation_guide.md)). The command-line tool records your voice, clones it into a bundle and speaks text in it; it also prepares datasets, trains every model and evaluates them.
 
 ## Requirements
 
 - The Odin compiler, release `dev-2026-12` (the version CI uses).
 - wotan, included as a git submodule at a fixed commit.
-- For the GPU tests: the wgpu-native library, version v29.0.1.1, which Odin's `vendor:wgpu` bindings are written for. Odin's Windows release includes it. On macOS and Linux, download `wgpu-macos-aarch64-release.zip` or `wgpu-linux-x86_64-release.zip` from the [wgpu-native release](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1) and unzip it into `<odin root>/vendor/wgpu/lib/<zip name without .zip>/` (`odin root` prints the Odin root).
-- On macOS and Linux, build the miniaudio library once: `make -C "$(odin root)/vendor/miniaudio/src"`. FLAC/MP3 decoding (`skald/audio_decode`) and the real-data tests need it.
+- The wgpu-native library, version v29.0.1.1, which Odin's `vendor:wgpu` bindings are written for (skald's GPU support links it). Odin's Windows release includes it. On macOS and Linux, download `wgpu-macos-aarch64-release.zip` or `wgpu-linux-x86_64-release.zip` from the [wgpu-native release](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1) and unzip it into `<odin root>/vendor/wgpu/lib/<zip name without .zip>/` (`odin root` prints the Odin root).
+- The miniaudio library (FLAC/MP3 decoding, recording and playback). Odin ships it prebuilt for Windows and macOS; on Linux build it once with `sh "$(odin root)/vendor/miniaudio/src/build_miniaudio.sh"`.
 - For the real-data tests: the datasets under a data root, see [Data](#data).
 
 ## Getting the code
@@ -115,7 +117,7 @@ LJSpeech, CMUdict, VCTK and the LibriTTS-R subsets dev-clean, test-clean, train-
 | `gpu_tests/` | GPU tests, a separate program because only it links wgpu-native |
 | `data_tests/` | tests on real datasets, a separate program because CI has no datasets |
 | `throughput/` | the S5 timing program: training steps of the planned models at three sizes (`odin run throughput -o:speed -- fs2 base gpu`); results in [docs/decisions/s5_throughput.md](docs/decisions/s5_throughput.md) |
-| `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md), [text](docs/text_guide.md), [data](docs/data_guide.md), [acoustic](docs/acoustic_guide.md), [vocoder](docs/vocoder_guide.md), [speaker encoder](docs/speaker_guide.md), [voices](docs/voice_guide.md), [evaluation](docs/evaluation_guide.md)) |
+| `docs/` | guides ([audio](docs/audio_guide.md), [DSP](docs/dsp_guide.md), [text](docs/text_guide.md), [data](docs/data_guide.md), [acoustic](docs/acoustic_guide.md), [vocoder](docs/vocoder_guide.md), [speaker encoder](docs/speaker_guide.md), [voices](docs/voice_guide.md), [evaluation](docs/evaluation_guide.md)), [getting started](docs/getting_started.md), [training](docs/training_guide.md), the [end-to-end example](docs/example_vctk.md) and the [safety guide](docs/safety_guide.md) |
 | `tools/ref/` | Python scripts that compute reference values for the tests, and the dev-only ECAPA and Whisper checks (development only; plain `python` with torch 2.1.0) |
 | `tools/make_benchmarks/` | rebuilds `benchmarks/` from the prepared datasets (`odin run tools/make_benchmarks -- benchmarks`) |
 | `wotan/` | the wotan submodule |

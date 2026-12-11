@@ -1,6 +1,6 @@
 # Skald: voice cloning in Odin on wotan
 
-Status (2026-12-11): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. S8 (speaker encoder) is done. S9 (multi-speaker acoustic model) is done: milestone M3 (zero-shot) is reached. S10 (cloning by adaptation, recording mode) is done: milestone M4 (voice cloning) is reached. S11 (consent and watermark) is optional and deferred. S12 (voice bundles and the user-facing CLI) is done, CI green on all three platforms. S13 (evaluation harness) is done locally. Working name "skald" (Norse court poet), changeable.
+Status (2026-12-11): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. S8 (speaker encoder) is done. S9 (multi-speaker acoustic model) is done: milestone M3 (zero-shot) is reached. S10 (cloning by adaptation, recording mode) is done: milestone M4 (voice cloning) is reached. S11 (consent and watermark) is optional and deferred. S12 (voice bundles and the user-facing CLI) is done, CI green on all three platforms. S13 (evaluation harness) and S14 (guides and the end-to-end example) are done locally. Working name "skald" (Norse court poet), changeable.
 
 ## 1. Goal
 
@@ -494,6 +494,23 @@ Differences from the plan, and findings:
 
 **S14. Documentation and an end-to-end example (S)**
 Guides: getting started (install on each OS), data preparation, training each model, cloning a voice, evaluation, safety design. One end-to-end example: prepare VCTK, adapt to one speaker, synthesise, evaluate, with honest results.
+**Done locally** (2026-12-11):
+- **New guides:**
+  - [docs/getting_started.md](docs/getting_started.md): install and build on Windows, macOS and Linux (wgpu-native, miniaudio), tests, the data root, the ways to a first voice.
+  - [docs/training_guide.md](docs/training_guide.md): how the five models depend on each other; downloads with commands for PowerShell and sh; the data root's layout and sizes; each training step with its command, settings and measured time; running long jobs in sessions.
+  - [docs/example_vctk.md](docs/example_vctk.md): the end-to-end example.
+  - [docs/safety_guide.md](docs/safety_guide.md): what skald does not do yet (S11), what it records, the user's responsibilities, the S11 plan.
+- **Already covered:** cloning ([docs/voice_guide.md](docs/voice_guide.md)) and evaluation ([docs/evaluation_guide.md](docs/evaluation_guide.md)). Data preparation is covered by the training guide's steps and [docs/data_guide.md](docs/data_guide.md).
+- **The README** now points to the new guides. Its requirements are corrected: skald itself links wgpu-native, and miniaudio is built on Linux only.
+- **End-to-end example**, run with the documented commands: prepare VCTK, add speaker embeddings, adapt to p226 (`decoder`, 10.1 min of audio, 12 min on the GPU), bundle, `say`, `eval` on p226's 20 held-out sentences.
+  - The adapted model is byte-identical to S10's p226 model.
+  - ECAPA cosine 0.517 (zero-shot 0.137, recordings 0.726); ECAPA EER 0 % against the other 7 speakers.
+  - MCD 36.45 (zero-shot 41.43). F0 RMSE and voicing error are not better than zero-shot (13.7 against 11.9 Hz).
+  - Whisper WER 4.2 % (recordings 0.7 %); CPU RTF 0.15.
+
+Differences from the plan:
+- **No separate data-preparation guide:** the training guide carries the commands and the data guide the details.
+- **The example starts from trained models.** It does not train the stock models again; their training times come from the earlier work packages.
 
 ### Later extensions (not scheduled)
 
