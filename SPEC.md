@@ -44,7 +44,7 @@ reference audio ─► speaker encoder (GE2E d-vector) ────────�
                                                                         │
                                                     vocoder (Vocos: ConvNeXt → STFT mag/phase → iSTFT)
                                                                         ▼
-                                                              waveform ─► watermark ─► WAV
+                                                              waveform ─► (watermark, S11) ─► WAV
 ```
 
 Training-only components:
@@ -100,7 +100,7 @@ skald/
     models/              aligner, acoustic, speaker encoder, vocoder, discriminators
     train/               training loops, checkpoints, logging
     infer/               synthesis pipeline, model bundle format
-    safety/              consent, watermark, metadata
+    safety/              consent, watermark, metadata (S11, optional)
     eval/                objective metrics
   cmd/skald/             CLI
   tests/                 CPU tests (one entry point)
@@ -423,14 +423,15 @@ Differences from the plan, and findings:
 - The mode defaults were tuned on one VCTK speaker (p227) outside the benchmark. The `decoder` mode overfits quickly, often peaking at step 250–500, so keeping the best dev point matters.
 - Listing VCTK with `core:os` took over 25 minutes; `list_vctk` now uses the fast lister.
 
-**S11. Consent and provenance (M), required before any release**
+**S11. Consent and provenance (M), optional, deferred**
+Not required for the first release (decision 5). It can be done at any time after S8; until then, skald does not check consent and does not watermark its output.
 - Consent: cloning a voice requires a consent recording in which the speaker reads a generated statement with a random phrase; skald checks the phrase was recorded in the same session and that the consent clip's speaker embedding matches the training data. The consent clip is stored inside the voice bundle.
 - Watermark: an inaudible spread-spectrum watermark in every synthesised waveform, keyed per installation, plus a `skald detect` command. Robustness tested against resampling, MP3 round trip, gain changes and added noise.
 - Metadata: synthesised WAVs carry an `INFO` tag marking them as synthetic.
 Accept: watermark detection ≥ 99 % true positive and ≤ 0.1 % false positive on the robustness set; listening check shows no audible artefact; bundles without a valid consent record cannot be used for synthesis.
 
 **S12. Inference, bundles and CLI (M)**
-Voice bundle format (versioned: acoustic and vocoder weights, speaker data, config, consent record, checksum). CLI: `skald prepare`, `skald train`, `skald record`, `skald clone`, `skald say "text" --voice v.skald -o out.wav`, `skald detect`, `skald eval`. CPU by default, `--gpu` when an adapter exists. Sentence-level batching for long texts.
+Voice bundle format (versioned: acoustic and vocoder weights, speaker data, config, checksum, and an optional consent record that S11 fills in). CLI: `skald prepare`, `skald train`, `skald record`, `skald clone`, `skald say "text" --voice v.skald -o out.wav`, `skald eval`; `skald detect` comes with S11. CPU by default, `--gpu` when an adapter exists. Sentence-level batching for long texts.
 Accept: the CLI flows work end to end on all three CI platforms with a tiny test bundle; bundle round trip is bit-exact; synthesis RTF reported.
 
 **S13. Evaluation harness (S)**
@@ -457,8 +458,9 @@ Dependencies:
 - S6 ← S5, W1, W5, W6
 - S7 ← S6, W2, W3, W4
 - S8 ← S4; S9 ← S7, S8
-- S10 ← S9; S11 ← S8 (consent check uses speaker embeddings); S12 ← S10, S11; S14 ← S12
+- S10 ← S9; S11 ← S8 (consent check uses speaker embeddings); S12 ← S10; S14 ← S12
 - S13 runs alongside from S6
+- S11 is optional and has no dependants
 
 | Milestone | Delivers | Needs |
 |---|---|---|
@@ -467,7 +469,7 @@ Dependencies:
 | M2 | neural vocoder quality | S7 |
 | M3 | zero-shot multi-speaker | S8, S9 |
 | M4 | voice cloning from 10 minutes of audio | S10 |
-| Release | consent, watermark, CLI, docs | S11–S14 |
+| Release | CLI, evaluation, docs | S12–S14 |
 
 The W packages and S0–S4 cost little or no training time (S3's G2P model is small), and the W and S tracks can run in parallel. The expensive part starts at S6; S5 gates it.
 
@@ -480,7 +482,7 @@ The W packages and S0–S4 cost little or no training time (S3's G2P model is sm
 | GAN instability | vocoder does not converge | published Vocos hyperparameters; parity tests make sure the losses are the published ones; HiFi-GAN fallback |
 | WebGPU availability and driver differences across OSes | GPU tests differ or skip | CPU path is the reference; GPU tests check agreement to f32 tolerance; CI runs CPU everywhere |
 | miniaudio build on macOS/Linux | install friction | WAV-only path works without it; CI builds it; documented |
-| Misuse of cloned voices | harm to people | S11 is required for release: consent, watermark, metadata |
+| Misuse of cloned voices | harm to people | S11 (consent, watermark, metadata) is optional and deferred, so the first release has no technical safeguard; the docs state that cloning needs the speaker's consent |
 | Dataset licences | redistribution limits | only CC0 / CC BY / public domain data; licences recorded in each bundle's metadata |
 
 ## 8. Decisions (confirmed 2026-11-22)
@@ -489,5 +491,5 @@ The W packages and S0–S4 cost little or no training time (S3's G2P model is sm
 2. English only for the first release.
 3. Vocos is the primary vocoder; HiFi-GAN is the fallback.
 4. wotan is a pinned git submodule.
-5. S11 (consent and watermark) is required before any release.
+5. S11 (consent and watermark) is optional and deferred; it is not required for the first release (changed 2026-12-11).
 6. The W packages are done one at a time, in order, before S0 starts (done 2026-11-23).
