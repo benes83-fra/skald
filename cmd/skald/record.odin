@@ -192,7 +192,7 @@ record_takes :: proc(dir: string) -> []string {
 	return out
 }
 
-@(private = "file")
+// A recording as mono samples and its sample rate (WAV, FLAC or MP3).
 record_load :: proc(path: string) -> (samples: []f64, rate: int, ok: bool) {
 	a: audio.Audio
 	if strings.to_lower(filepath.ext(path), context.temp_allocator) == ".wav" {

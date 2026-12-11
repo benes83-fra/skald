@@ -450,12 +450,15 @@ cmd_spk_embed :: proc(args: []string) -> int {
 	audio_dir := ""
 	dataset := ""
 	caches := make([dynamic]string, context.temp_allocator)
+	no_cache := false
 	for i := 0; i < len(args); i += 1 {
 		value := i + 1 < len(args) ? args[i + 1] : ""
 		switch args[i] {
 		case "--model":
 			model = value
 			i += 1
+		case "--no-cache":
+			no_cache = true
 		case "--cache":
 			for c in strings.split(value, ",", context.temp_allocator) {append(&caches, c)}
 			i += 1
@@ -476,7 +479,7 @@ cmd_spk_embed :: proc(args: []string) -> int {
 		fmt.eprintln("skald spk-embed: name a prepared dataset folder")
 		return 2
 	}
-	if len(caches) == 0 {
+	if len(caches) == 0 && !no_cache {
 		for name in ([]string{"train-clean-100", "train-clean-360", "dev-clean", "test-clean"}) {
 			if dir := speaker_cache_dir(name); os.is_dir(dir) {append(&caches, dir)}
 		}

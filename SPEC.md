@@ -1,6 +1,6 @@
 # Skald: voice cloning in Odin on wotan
 
-Status (2026-12-09): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. S8 (speaker encoder) is done. S9 (multi-speaker acoustic model) is done: milestone M3 (zero-shot) is reached. S10 (cloning by adaptation, recording mode) is done: milestone M4 (voice cloning) is reached. Working name "skald" (Norse court poet), changeable.
+Status (2026-12-11): Part W is done. The wotan extensions W1–W7 are implemented, tested and committed in the wotan repo (section 5 lists what each one delivered). Part S (skald itself) has started: S0 is done locally and waits for its first CI run (see S0); S1 (audio I/O), S2 (DSP core) and S3 (text front end, G2P trained) are done locally; S4 (data pipeline, LJSpeech prepared) is done locally; S5 (throughput gate) is done: model sizes and datasets are decided in `docs/decisions/s5_throughput.md`. S6 (single-speaker TTS with Griffin-Lim) is done: milestone M1 is reached. S7 (neural vocoder) is done: milestone M2 is reached. S8 (speaker encoder) is done. S9 (multi-speaker acoustic model) is done: milestone M3 (zero-shot) is reached. S10 (cloning by adaptation, recording mode) is done: milestone M4 (voice cloning) is reached. S11 (consent and watermark) is optional and deferred. S12 (voice bundles and the user-facing CLI) is done locally; its CI run is open. Working name "skald" (Norse court poet), changeable.
 
 ## 1. Goal
 
@@ -433,6 +433,21 @@ Accept: watermark detection ≥ 99 % true positive and ≤ 0.1 % false positive 
 **S12. Inference, bundles and CLI (M)**
 Voice bundle format (versioned: acoustic and vocoder weights, speaker data, config, checksum, and an optional consent record that S11 fills in). CLI: `skald prepare`, `skald train`, `skald record`, `skald clone`, `skald say "text" --voice v.skald -o out.wav`, `skald eval`; `skald detect` comes with S11. CPU by default, `--gpu` when an adapter exists. Sentence-level batching for long texts.
 Accept: the CLI flows work end to end on all three CI platforms with a tiny test bundle; bundle round trip is bit-exact; synthesis RTF reported.
+**Done locally** (2026-12-11), CI not yet run:
+- **Bundle** (`skald/infer`, [docs/voice_guide.md](docs/voice_guide.md)): one `.skald` file with the acoustic model, vocoder, G2P model, CMUdict text, the speaker embedding, an `info` description (name, voice kind, date, version, precision, licence lines) and a SHA-256 over the whole file. Weights are stored as f32 (default, 227 MB for the stock models) or f64 (450 MB). Unknown sections are kept, which leaves room for S11's consent record.
+- **CLI:** `clone DIR` (prepare, speaker embeddings, `decoder` adaptation on all recordings but 10 dev ones, bundle), `bundle` (adapted, zero-shot from `--voice` recordings, or single-speaker), `bundle-info`, `say --voice v.skald` (CPU, `--gpu`, `--text FILE`, prints the RTF), `train acoustic|vocoder|speaker|g2p`. The earlier commands stay as advanced commands; the old `say` is now `tts-say`.
+- **Long texts** are split into sentences on the symbols and synthesised one sentence at a time, joined with pauses.
+- **Round trip:** saving a loaded bundle gives identical bytes (f32 and f64). `tools/ref/bundle_ref.py`, a Python reader written from the format, confirms the checksum with hashlib and finds all 55.8M weights of the real bundles equal to the model files (f64) or to numpy's f32 rounding (f32).
+- **Synthesis:** `say` from an f64 bundle gives the same 16-bit WAV as `tts-say` with the model files, and so does the zero-shot bundle with `tts-say --voice`. RTF on a 28.6-s text: 0.102 on the CPU, 0.010 on the GPU; the GPU agrees with the CPU to 1.5e-4.
+- **Tests:** CPU tests (bundle round trip, damaged and inconsistent bundles, sentence split, `speak` against the steps by hand), a GPU test (`speak` on the GPU), and `cli_tests`. That program runs the built binary through `record --check`, `prepare`, `train`, `clone`, `bundle-info`, `say` and a zero-shot `bundle` on tiny models and generated recordings; it takes 9 s on Windows and is a new CI step.
+- **Real clone:** 200 VCTK p227 recordings took 9 min 14 s on the GPU. ECAPA similarity of unseen sentences was 0.465 (zero-shot 0.039, recordings 0.801).
+
+Differences from the plan:
+- `skald eval` comes with S13, which defines its metrics.
+- "Sentence-level batching" is sentence-by-sentence synthesis, not padded batches: memory stays bounded and the CPU already runs at 0.1 RTF.
+- The bundle also holds the G2P model and the dictionary, so a voice works without a data root.
+
+Open: green CI on all three platforms (`cli_tests` has only run on Windows); the cross-target type checks need the Linux and macOS miniaudio and wgpu libraries, which this machine lacks.
 
 **S13. Evaluation harness (S)**
 `skald eval`: MCD-DTW, F0 RMSE and voicing error, speaker cosine similarity, EER, RTF. Dev-only scripts in `tools/ref/` for Whisper WER and ECAPA similarity. A fixed benchmark list (LJSpeech and VCTK held-out sentences) so results are comparable across WPs.

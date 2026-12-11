@@ -62,6 +62,12 @@ jobs:
         shell: bash
         run: odin run tests -debug
 
+      # the user's flows through the built binary on tiny models in a temporary
+      # data root: record --check, prepare, train, clone, bundle, say
+      - name: CLI flows
+        shell: bash
+        run: odin run cli_tests -- build/skald${{ matrix.exe }}
+
       # built only: CI has no datasets, so running it would just count missing data.
       # Building it checks that miniaudio links on every platform.
       - name: Build the real-data tests

@@ -1,5 +1,5 @@
-// The skald command-line tool. The commands of the later work packages
-// (record, clone, detect, eval) come with them.
+// The skald command-line tool: the user-facing commands (record, prepare,
+// train, clone, bundle, say; voice.odin) and the advanced commands behind them.
 package main
 
 import gpu "../../wotan/wotan/gpu"
@@ -26,30 +26,6 @@ import "core:time"
 USAGE :: `usage: skald <command> [options]
 
 commands:
-  phonemize [--model FILE] TEXT...   print the phonemes of TEXT (dictionary,
-                                     then the G2P model for other words)
-  g2p-train [options]                train the G2P model on CMUdict
-      --out DIR        run folder (default <data root>/runs/g2p); a
-                       checkpoint there is resumed
-      --steps N        total training steps (default 30000)
-      --batch N        words per batch (default 256)
-      --warmup N       learning-rate warmup steps (default 2000)
-      --fresh          start over even if DIR has a checkpoint
-      --cpu            train on the CPU even if a GPU is available
-  g2p-eval [--model FILE] [--split test|dev] [--cpu]
-                                     phoneme and word error rates of a G2P model
-  prepare DATASET [options]          prepare a dataset into a feature store
-      DATASET          ljspeech | vctk | libritts-r SUBSET... | user DIR SPEAKER;
-                       several LibriTTS-R subsets make one store, for example
-                       libritts-r train-clean-100 train-clean-360
-      --out DIR        output folder (default <data root>/prepared/<name>);
-                       a stopped preparation there is resumed
-      --threads N      worker threads (default: one per core)
-      --limit N        only the first N utterances (by id)
-      --mic mic1|mic2  VCTK microphone (default mic1)
-      --model FILE     G2P model for words outside CMUdict
-      --fresh          start over even if DIR holds a preparation
-  dataset-info DIR                   summary of a prepared dataset
   record [options] DIR               recording mode: read prompts aloud into DIR
                                      (<id>.wav and <id>.txt per take, for
                                      prepare user DIR SPEAKER); each take is
@@ -63,6 +39,78 @@ commands:
       --rate R         sample rate (default 48000)
       --check          check the takes already in DIR (recorded or imported
                        .wav/.flac/.mp3 files with a .txt beside them) and exit
+  prepare DATASET [options]          prepare a dataset into a feature store
+      DATASET          ljspeech | vctk | libritts-r SUBSET... | user DIR SPEAKER;
+                       several LibriTTS-R subsets make one store, for example
+                       libritts-r train-clean-100 train-clean-360
+      --out DIR        output folder (default <data root>/prepared/<name>);
+                       a stopped preparation there is resumed
+      --threads N      worker threads (default: one per core)
+      --limit N        only the first N utterances (by id)
+      --mic mic1|mic2  VCTK microphone (default mic1)
+      --model FILE     G2P model for words outside CMUdict
+      --fresh          start over even if DIR holds a preparation
+  train MODEL [options]              train a model: acoustic (tts-train), vocoder
+                                     (voc-train), speaker (spk-train) or g2p
+                                     (g2p-train); the options are theirs
+  clone [options] DIR                clone the voice of a recording folder (skald
+                                     record DIR) into a voice bundle: prepare,
+                                     speaker embeddings, adaptation (tts-adapt,
+                                     every recording not used for validation
+                                     trains), bundle
+      -o FILE          the bundle (default NAME.skald)
+      --name NAME      the voice's name (default: the folder's name)
+      --mode M         adaptation mode (default decoder; see tts-adapt)
+      --steps N, --lr X, --dev N
+                       adaptation settings (see tts-adapt; --dev default 10)
+      --work DIR       working folder (default <data root>/runs/clone/NAME):
+                       prepared data, embeddings, the adapted model
+      --speaker-model FILE
+                       speaker encoder (default <data root>/runs/speaker/encoder_best.bin)
+      --cpu            adapt on the CPU (slow: about ten times the GPU time)
+      and the model options of bundle (--model is the base model)
+  bundle [options] -o FILE           make a voice bundle (.skald): one file with
+                                     the acoustic model, vocoder, G2P model,
+                                     dictionary, the speaker's embedding and a
+                                     description, checked by a SHA-256 checksum
+      --model FILE     acoustic model: adapted (tts-adapt, clone), multi-speaker
+                       with --voice (zero-shot) or single-speaker (default
+                       <data root>/runs/acoustic_multi/acoustic.bin)
+      --voice FILE,... recordings of the voice; their mean speaker embedding
+                       is stored (needed for a multi-speaker model that is
+                       not adapted)
+      --vocoder FILE   vocoder (default <data root>/runs/vocoder/vocoder.bin)
+      --g2p FILE       G2P model (default <data root>/runs/g2p/g2p.bin)
+      --lexicon FILE   dictionary (default <data root>/cmudict/cmudict.dict)
+      --name NAME      the voice's name (default: the file's name)
+      --licence TEXT   a licence line (repeatable; default: the training data
+                       of skald's stock models)
+      --precision P    f32 (default; half the size) or f64 (the weights
+                       exactly as trained)
+      --speaker-model FILE
+                       speaker encoder for --voice
+  bundle-info FILE                   check a bundle and print its description
+  say [options] TEXT...              speak TEXT in a voice into a WAV file
+      --voice FILE     voice bundle (.skald)
+      -o FILE          output (default say.wav)
+      --text FILE      read (more) text from FILE
+      --pace X         speaking pace, > 1 slower (default 1)
+      --gpu            synthesise on the GPU when there is one (default: CPU)
+  dataset-info DIR                   summary of a prepared dataset
+  phonemize [--model FILE] TEXT...   print the phonemes of TEXT (dictionary,
+                                     then the G2P model for other words)
+
+advanced commands (the steps behind the commands above):
+  g2p-train [options]                train the G2P model on CMUdict
+      --out DIR        run folder (default <data root>/runs/g2p); a
+                       checkpoint there is resumed
+      --steps N        total training steps (default 30000)
+      --batch N        words per batch (default 256)
+      --warmup N       learning-rate warmup steps (default 2000)
+      --fresh          start over even if DIR has a checkpoint
+      --cpu            train on the CPU even if a GPU is available
+  g2p-eval [--model FILE] [--split test|dev] [--cpu]
+                                     phoneme and word error rates of a G2P model
   tts-train [options]                train the acoustic model; a checkpoint in
                                      the run folder is resumed
       --data DIR       prepared dataset (default <data root>/prepared/ljspeech);
@@ -115,7 +163,8 @@ commands:
       --mode M         what trains: embedding (the voice alone), cln (the voice,
                        speaker projection and conditional layer norms; default)
                        or decoder (those and the decoder, mel layer and postnet)
-      --minutes M      training audio (default 10)
+      --minutes M      training audio (default 10; all: every utterance
+                       not held out)
       --test N         held-out sentences (default 20)
       --dev N          dev sentences, validated every 250 steps; the model with
                        the lowest dev mel L1 is kept (default 10)
@@ -143,7 +192,8 @@ commands:
                        the split, as given to tts-adapt (defaults 10, 20, 10)
       --out DIR        output (default <data root>/runs/adapt/eval)
       --cpu            run on the CPU
-  say [options] TEXT...              synthesise TEXT to a WAV file
+  tts-say [options] TEXT...          synthesise TEXT to a WAV file from model
+                                     files (no bundle)
       --model FILE     acoustic model (default <data root>/runs/acoustic/acoustic.bin)
       --vocoder FILE   neural vocoder (vocoder.bin); without it Griffin-Lim
       -o FILE          output (default say.wav)
@@ -217,8 +267,10 @@ commands:
                        dev-clean and test-clean, those that exist)
       --audio DIR      compute utterances missing from the caches from the
                        audio files (DIR: the folder of the dataset's audio)
+      --no-cache       use no caches: every utterance from --audio
       --model FILE     encoder (default <data root>/runs/speaker/encoder_best.bin)
       --cpu            run on the CPU
+
   --version                          print the version
   --help                             print this help
 
@@ -254,6 +306,16 @@ main :: proc() {
 		code = cmd_tts_fit_pitch(args[1:])
 	case "say":
 		code = cmd_say(args[1:])
+	case "tts-say":
+		code = cmd_tts_say(args[1:])
+	case "bundle":
+		code = cmd_bundle(args[1:])
+	case "bundle-info":
+		code = cmd_bundle_info(args[1:])
+	case "clone":
+		code = cmd_clone(args[1:])
+	case "train":
+		code = cmd_train(args[1:])
 	case "voc-train":
 		code = cmd_voc_train(args[1:])
 	case "vocode":
@@ -973,7 +1035,7 @@ cmd_tts_fit_pitch :: proc(args: []string) -> int {
 	return 0
 }
 
-cmd_say :: proc(args: []string) -> int {
+cmd_tts_say :: proc(args: []string) -> int {
 	model := train.run_file(data.data_root(context.temp_allocator), "runs/acoustic/acoustic.bin", context.temp_allocator)
 	out := "say.wav"
 	pace := 1.0
@@ -1014,7 +1076,7 @@ cmd_say :: proc(args: []string) -> int {
 		}
 	}
 	if len(words) == 0 {
-		fmt.eprintln("skald say: no text given")
+		fmt.eprintln("skald tts-say: no text given")
 		return 2
 	}
 	lex, ok := load_lexicon()
@@ -1032,22 +1094,22 @@ cmd_say :: proc(args: []string) -> int {
 	}
 	r, rok := text.text_to_symbols(fe, strings.join(words[:], " ", context.temp_allocator))
 	if !rok {
-		fmt.eprintln("skald say: a word is not in the dictionary and there is no G2P model")
+		fmt.eprintln("skald tts-say: a word is not in the dictionary and there is no G2P model")
 		return 1
 	}
 	defer text.front_result_destroy(&r)
 	m, step, mok := acoustic.acoustic_load(model)
 	if !mok {
-		fmt.eprintfln("skald say: cannot load %s", model)
+		fmt.eprintfln("skald tts-say: cannot load %s", model)
 		return 1
 	}
 	defer acoustic.acoustic_model_free(&m)
 	if m.cfg.speaker_dim > 0 && m.voice == nil && len(voices) == 0 {
-		fmt.eprintfln("skald say: %s is a multi-speaker model; give the voice with --voice FILE (a recording of the speaker)", model)
+		fmt.eprintfln("skald tts-say: %s is a multi-speaker model; give the voice with --voice FILE (a recording of the speaker)", model)
 		return 2
 	}
 	if m.cfg.speaker_dim == 0 && len(voices) > 0 {
-		fmt.eprintfln("skald say: %s is a single-speaker model; it cannot take --voice", model)
+		fmt.eprintfln("skald tts-say: %s is a single-speaker model; it cannot take --voice", model)
 		return 2
 	}
 	voc: vocoder.Generator
@@ -1055,7 +1117,7 @@ cmd_say :: proc(args: []string) -> int {
 		vok: bool
 		voc, _, vok = vocoder.generator_load(voc_path)
 		if !vok {
-			fmt.eprintfln("skald say: cannot load the vocoder %s", voc_path)
+			fmt.eprintfln("skald tts-say: cannot load the vocoder %s", voc_path)
 			return 1
 		}
 	}
@@ -1085,13 +1147,13 @@ cmd_say :: proc(args: []string) -> int {
 			return 1
 		}
 		if len(voice) != m.cfg.speaker_dim {
-			fmt.eprintfln("skald say: the speaker encoder %s gives embeddings of length %d, the model takes %d", spk_model, len(voice), m.cfg.speaker_dim)
+			fmt.eprintfln("skald tts-say: the speaker encoder %s gives embeddings of length %d, the model takes %d", spk_model, len(voice), m.cfg.speaker_dim)
 			return 1
 		}
 	}
 	syn, sok := acoustic.synthesize(&m, r.symbols, pace, voice)
 	if !sok {
-		fmt.eprintln("skald say: nothing to say")
+		fmt.eprintln("skald tts-say: nothing to say")
 		return 1
 	}
 	defer acoustic.synthesis_destroy(&syn)
@@ -1102,7 +1164,7 @@ cmd_say :: proc(args: []string) -> int {
 	copy(a.samples, samples)
 	audio.normalize_peak(&a, -1)
 	if audio.wav_write(out, a, .PCM16) != .None {
-		fmt.eprintfln("skald say: cannot write %s", out)
+		fmt.eprintfln("skald tts-say: cannot write %s", out)
 		return 1
 	}
 	secs := f64(len(samples)) / 24000

@@ -102,7 +102,7 @@ In a long run the pitch predictor overfits: its training error keeps falling whi
 
 ```
 skald tts-fit-pitch                       # <data root>/runs/acoustic/acoustic.bin into <data root>/runs/acoustic/pitch_fit
-skald say --model <data root>/runs/acoustic/pitch_fit/acoustic.bin "Some text." -o out.wav
+skald tts-say --model <data root>/runs/acoustic/pitch_fit/acoustic.bin "Some text." -o out.wav
 ```
 
 - The pitch predictor gets new random weights; every other parameter is frozen. `pitch_fit_forward` detaches the encoder output (computed without dropout) before the predictor, so only the predictor gets gradients. Its targets are those of `acoustic_forward`, from the aligner's durations.
@@ -137,10 +137,10 @@ skald tts-train --data <data root>/prepared/libritts-r-train-clean-100+train-cle
 - `--init FILE` starts a new run from a trained single-speaker model of the same size (`acoustic_init_from`): all of its weights are copied, and the speaker layers start neutral, so training starts from that model's voice and alignment instead of from scratch. The pitch and energy statistics are recomputed from the new data.
 - Pitch and energy are normalised with the statistics of all speakers together, so the pitch predictor learns each speaker's pitch from the embedding.
 
-**Zero-shot synthesis:** `say --voice FILE` speaks in the voice of a recording. With several files (comma-separated), the voice is the mean of their embeddings scaled to length 1.
+**Zero-shot synthesis:** `tts-say --voice FILE` speaks in the voice of a recording. With several files (comma-separated), the voice is the mean of their embeddings scaled to length 1.
 
 ```
-skald say --model <data root>/runs/acoustic_multi/acoustic.bin --vocoder <data root>/runs/vocoder/vocoder.bin --voice clip.wav "Some text." -o out.wav
+skald tts-say --model <data root>/runs/acoustic_multi/acoustic.bin --vocoder <data root>/runs/vocoder/vocoder.bin --voice clip.wav "Some text." -o out.wav
 ```
 
 **Zero-shot evaluation:** `tts-zero-shot` scores a multi-speaker model on speakers it has not seen, by default the prepared test-clean set (`skald prepare libritts-r test-clean`). Each speaker's utterances, in id order, are used three ways:
@@ -184,11 +184,11 @@ python tools/ref/zero_shot_check.py <data root>/runs/acoustic_multi/zero_shot <d
 
 ## Cloning a voice by adaptation
 
-Adaptation fine-tunes the multi-speaker model on about 10 minutes of one speaker. The result is a model with its own voice: `say` without `--voice` speaks in it.
+Adaptation fine-tunes the multi-speaker model on about 10 minutes of one speaker. The result is a model with its own voice: `tts-say` without `--voice` speaks in it. `skald clone` runs the whole path for a folder of your recordings and writes a voice bundle ([voice guide](voice_guide.md)).
 
 ```
 skald tts-adapt p225 --mode decoder
-skald say --model <data root>/runs/adapt/p225_decoder/acoustic.bin --vocoder <data root>/runs/vocoder/vocoder.bin "Some text." -o out.wav
+skald tts-say --model <data root>/runs/adapt/p225_decoder/acoustic.bin --vocoder <data root>/runs/vocoder/vocoder.bin "Some text." -o out.wav
 ```
 
 The speaker's data is a prepared dataset with speaker embeddings (`--data`, default `prepared/vctk`). For your own recordings: `skald record DIR` (see the audio guide), then `skald prepare user DIR SPEAKER` and `skald spk-embed` on the prepared folder.
@@ -240,7 +240,7 @@ The GPU times are the mean over the benchmark's 8 speakers and include the dev v
 ## Synthesis
 
 ```
-skald say "Printing, in the only sense with which we are at present concerned." -o out.wav
+skald tts-say "Printing, in the only sense with which we are at present concerned." -o out.wav
 ```
 
 `synthesize(&m, symbols, pace, speaker)` runs the model on one symbol sequence and returns the log-mel and the predicted durations. A multi-speaker model needs `speaker`, the embedding of the voice.

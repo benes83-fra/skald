@@ -22,8 +22,21 @@ DISC_FILE_MAGIC :: "skald-vocoder-disc"
 // Saves the generator (with `opt` its AdamW state) and the step, through a
 // temporary file and a rename.
 generator_save :: proc(g: ^Generator, path: string, opt: ^nn.Adam = nil, step := 0) -> bool {
+	meta := generator_metadata(g, step)
+	ps := generator_parameters(g, context.temp_allocator)
+	defer delete(ps)
+	tmp := strings.concatenate({path, ".tmp"}, context.temp_allocator)
+	if !nn.save_parameters(tmp, ps[:], opt, transmute([]u8)meta) {
+		return false
+	}
+	return train.replace_file(tmp, path)
+}
+
+// The metadata line of a generator file, allocated with the temporary
+// allocator.
+generator_metadata :: proc(g: ^Generator, step: int) -> string {
 	c := g.cfg
-	meta := fmt.tprintf(
+	return fmt.tprintf(
 		"%s 1 sample_rate=%d n_mels=%d n_fft=%d hop=%d dim=%d intermediate=%d layers=%d layer_scale=%v mel_floor=%v step=%d",
 		VOCODER_FILE_MAGIC,
 		c.sample_rate,
@@ -37,13 +50,6 @@ generator_save :: proc(g: ^Generator, path: string, opt: ^nn.Adam = nil, step :=
 		c.mel_floor,
 		step,
 	)
-	ps := generator_parameters(g, context.temp_allocator)
-	defer delete(ps)
-	tmp := strings.concatenate({path, ".tmp"}, context.temp_allocator)
-	if !nn.save_parameters(tmp, ps[:], opt, transmute([]u8)meta) {
-		return false
-	}
-	return train.replace_file(tmp, path)
 }
 
 Vocoder_File_Info :: struct {
@@ -56,7 +62,12 @@ vocoder_file_info :: proc(path: string) -> (info: Vocoder_File_Info, ok: bool) {
 	if !mok {
 		return {}, false
 	}
-	fields := strings.fields(string(meta), context.temp_allocator)
+	return vocoder_info_parse(string(meta))
+}
+
+// Parses a metadata line of generator_metadata.
+vocoder_info_parse :: proc(meta: string) -> (info: Vocoder_File_Info, ok: bool) {
+	fields := strings.fields(meta, context.temp_allocator)
 	if len(fields) < 2 || fields[0] != VOCODER_FILE_MAGIC || fields[1] != "1" {
 		return {}, false
 	}

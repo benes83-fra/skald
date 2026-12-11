@@ -24,8 +24,21 @@ ACOUSTIC_FILE_VERSION :: 3
 // Saves the model (and with `opt` its Adam state, for resuming) with the
 // training step reached, through a temporary file and a rename.
 acoustic_save :: proc(m: ^Acoustic_Model, path: string, opt: ^nn.Adam = nil, step := 0) -> bool {
+	meta := acoustic_metadata(m, step)
+	ps := acoustic_parameters(m, context.temp_allocator)
+	defer delete(ps)
+	tmp := strings.concatenate({path, ".tmp"}, context.temp_allocator)
+	if !nn.save_parameters(tmp, ps[:], opt, transmute([]u8)meta) {
+		return false
+	}
+	return train.replace_file(tmp, path)
+}
+
+// The metadata line of a model file (format, configuration, statistics,
+// step, voice flag), allocated with the temporary allocator.
+acoustic_metadata :: proc(m: ^Acoustic_Model, step: int) -> string {
 	c := m.cfg
-	meta := fmt.tprintf(
+	return fmt.tprintf(
 		"%s %d d_model=%d heads=%d d_ff=%d ff_kernel=%d enc_layers=%d dec_layers=%d pred_filter=%d pred_kernel=%d postnet_layers=%d postnet_channels=%d postnet_kernel=%d n_mels=%d align_channels=%d dropout=%v pred_dropout=%v postnet_dropout=%v align_temperature=%v speaker_dim=%d f0_mean=%v f0_std=%v energy_mean=%v energy_std=%v step=%d voice=%d",
 		ACOUSTIC_FILE_MAGIC,
 		ACOUSTIC_FILE_VERSION,
@@ -54,13 +67,6 @@ acoustic_save :: proc(m: ^Acoustic_Model, path: string, opt: ^nn.Adam = nil, ste
 		step,
 		m.voice != nil ? 1 : 0,
 	)
-	ps := acoustic_parameters(m, context.temp_allocator)
-	defer delete(ps)
-	tmp := strings.concatenate({path, ".tmp"}, context.temp_allocator)
-	if !nn.save_parameters(tmp, ps[:], opt, transmute([]u8)meta) {
-		return false
-	}
-	return train.replace_file(tmp, path)
 }
 
 // The model description stored in a file: configuration, statistics, step.
@@ -76,7 +82,12 @@ acoustic_file_info :: proc(path: string) -> (info: Acoustic_File_Info, ok: bool)
 	if !mok {
 		return {}, false
 	}
-	fields := strings.fields(string(meta), context.temp_allocator)
+	return acoustic_info_parse(string(meta))
+}
+
+// Parses a metadata line of acoustic_metadata (any file version).
+acoustic_info_parse :: proc(meta: string) -> (info: Acoustic_File_Info, ok: bool) {
+	fields := strings.fields(meta, context.temp_allocator)
 	if len(fields) < 2 || fields[0] != ACOUSTIC_FILE_MAGIC {
 		return {}, false
 	}
@@ -156,11 +167,7 @@ acoustic_load :: proc(path: string, opt: ^nn.Adam = nil) -> (m: Acoustic_Model, 
 	if !iok {
 		return {}, 0, false
 	}
-	m = acoustic_model_new(info.cfg)
-	m.f0_mean, m.f0_std, m.energy_mean, m.energy_std = info.f0_mean, info.f0_std, info.energy_mean, info.energy_std
-	if info.voice {
-		acoustic_set_voice(&m, make([]f64, info.cfg.speaker_dim, context.temp_allocator))
-	}
+	m = acoustic_model_from_info(info)
 	ps := acoustic_parameters(&m, context.temp_allocator)
 	defer delete(ps)
 	if opt != nil {
@@ -173,6 +180,17 @@ acoustic_load :: proc(path: string, opt: ^nn.Adam = nil) -> (m: Acoustic_Model, 
 		return {}, 0, false
 	}
 	return m, info.step, true
+}
+
+// A new model of the configuration, statistics and voice flag of `info`
+// (the voice zero): the shape a model file of that description loads into.
+acoustic_model_from_info :: proc(info: Acoustic_File_Info) -> Acoustic_Model {
+	m := acoustic_model_new(info.cfg)
+	m.f0_mean, m.f0_std, m.energy_mean, m.energy_std = info.f0_mean, info.f0_std, info.energy_mean, info.energy_std
+	if info.voice {
+		acoustic_set_voice(&m, make([]f64, info.cfg.speaker_dim, context.temp_allocator))
+	}
+	return m
 }
 
 // Starts a multi-speaker model from a trained model without speakers (a warm

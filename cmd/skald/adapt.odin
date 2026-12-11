@@ -66,7 +66,11 @@ cmd_tts_adapt :: proc(args: []string) -> int {
 			}
 			i += 1
 		case "--minutes":
-			minutes, _ = strconv.parse_f64(value)
+			if value == "all" {
+				minutes = math.INF_F64
+			} else {
+				minutes, _ = strconv.parse_f64(value)
+			}
 			i += 1
 		case "--test":
 			n_test, _ = strconv.parse_int(value)
@@ -128,7 +132,7 @@ cmd_tts_adapt :: proc(args: []string) -> int {
 	}
 	seconds := 0.0
 	for i in tr {seconds += f64(ds.utterances[i].frames) * acoustic.HOP_SECONDS}
-	if seconds < 60 * minutes {
+	if seconds < 60 * minutes && minutes < math.INF_F64 {
 		fmt.printfln("note: %s has only %.1f minutes left for training (asked for %.1f)", spk, seconds / 60, minutes)
 	}
 

@@ -10,6 +10,7 @@ package main
 import gpu "../wotan/wotan/gpu"
 import t "../wotan/wotan/tensor"
 import acoustic "../skald/acoustic"
+import infer "../skald/infer"
 import speaker "../skald/speaker"
 import common "../tests/common"
 import text "../skald/text"
@@ -18,6 +19,7 @@ import "core:fmt"
 import "core:math"
 import "core:mem"
 import "core:os"
+import "core:path/filepath"
 
 failures: int
 
@@ -72,6 +74,8 @@ main :: proc() {
 	gpu_vocoder_parity_test()
 	free_all(context.temp_allocator)
 	gpu_speaker_parity_test()
+	free_all(context.temp_allocator)
+	gpu_speak_test()
 	free_all(context.temp_allocator)
 
 	if failures > 0 {
@@ -367,4 +371,54 @@ gpu_speaker_parity_test :: proc() {
 	for x, i in r.grads {differ += x != r2.grads[i] ? 1 : 0}
 	check(differ == 0, "a second GPU run differs in %d values", differ)
 	fmt.printfln("    second run: %d of %d values differ", differ, len(r.train) + len(r.grads))
+}
+
+// A tiny voice bundle speaks a text on the GPU as on the CPU: the same
+// sentences and length, the samples to f32 precision, no op on the CPU
+// fallback.
+gpu_speak_test :: proc() {
+	fmt.println("gpu_speak_test: a voice bundle speaks on the GPU as on the CPU")
+	tmp, terr := os.make_directory_temp("", "skald_gpu_speak_*", context.allocator)
+	if terr != nil {
+		check(false, "cannot create a temporary folder")
+		return
+	}
+	defer {
+		os.remove_all(tmp)
+		delete(tmp)
+	}
+	files, fok := common.tiny_voice_files(tmp)
+	path := filepath.join({tmp, "v.skald"}, context.temp_allocator) or_else ""
+	v, err := infer.voice_assemble({files.acoustic, files.vocoder, files.g2p, files.lexicon, common.TINY_SPEAKER, nil, .F32})
+	check(fok && err == .None && infer.voice_save(&v, path) == .None, "cannot make the bundle: %v", err)
+	if err == .None {infer.voice_free(&v)}
+	speak :: proc(path: string, on_gpu: bool) -> (s: infer.Speech, ok: bool) {
+		w, lerr := infer.voice_load(path)
+		if lerr != .None {return {}, false}
+		defer infer.voice_free(&w)
+		if on_gpu {infer.voice_to_device(&w)}
+		return infer.speak(&w, "Hello world. This is a test, again!", 40)
+	}
+	cpu, cok := speak(path, false)
+	defer infer.speech_destroy(&cpu)
+	gpu.reset_stats()
+	dev, gok := speak(path, true)
+	defer infer.speech_destroy(&dev)
+	st := gpu.stats()
+	fallbacks := 0
+	for op in t.Op {fallbacks += st.forward_fallbacks[op] + st.backward_fallbacks[op]}
+	check(cok && gok, "speak failed: CPU %v, GPU %v", cok, gok)
+	if !cok || !gok {return}
+	same_len := len(cpu.samples) == len(dev.samples) && cpu.sentences == dev.sentences
+	check(same_len, "the GPU speech has %d samples in %d parts, the CPU's %d in %d", len(dev.samples), dev.sentences, len(cpu.samples), cpu.sentences)
+	worst, peak := 0.0, 0.0
+	if same_len {
+		for x, i in cpu.samples {
+			worst = max(worst, abs(x - dev.samples[i]))
+			peak = max(peak, abs(x))
+		}
+	}
+	check(worst <= 1e-4 * max(peak, 1e-12), "the GPU samples differ by %.2e (peak %.2e)", worst, peak)
+	check(fallbacks == 0, "%d ops ran on the CPU fallback", fallbacks)
+	fmt.printfln("    %d samples in %d parts; largest difference %.1e of a peak of %.1e; %d fallbacks", len(dev.samples), dev.sentences, worst, peak, fallbacks)
 }

@@ -132,6 +132,14 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	speaker_augment_test()
 	free_all(context.temp_allocator)
+	bundle_round_trip_test()
+	free_all(context.temp_allocator)
+	bundle_errors_test()
+	free_all(context.temp_allocator)
+	sentence_spans_test()
+	free_all(context.temp_allocator)
+	speak_test()
+	free_all(context.temp_allocator)
 
 	if failures > 0 {
 		fmt.printfln("\n%d check(s) FAILED", failures)

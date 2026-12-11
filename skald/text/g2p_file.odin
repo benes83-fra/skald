@@ -20,7 +20,20 @@ G2P_FILE_VERSION :: 1
 // training step reached. Writes `path` through a temporary file and a
 // rename, so an interrupted save leaves the previous file intact.
 g2p_save :: proc(m: ^G2P_Model, path: string, opt: ^nn.Adam = nil, step := 0) -> bool {
-	meta := fmt.tprintf(
+	meta := g2p_metadata(m, step)
+	ps := g2p_parameters(m, context.temp_allocator)
+	defer delete(ps)
+	tmp := strings.concatenate({path, ".tmp"}, context.temp_allocator)
+	defer delete(tmp, context.temp_allocator)
+	if !nn.save_parameters(tmp, ps[:], opt, transmute([]u8)meta) {
+		return false
+	}
+	return train.replace_file(tmp, path)
+}
+
+// The metadata line of a G2P file, allocated with the temporary allocator.
+g2p_metadata :: proc(m: ^G2P_Model, step: int) -> string {
+	return fmt.tprintf(
 		"%s %d d_model=%d heads=%d d_ff=%d enc_layers=%d dec_layers=%d dropout=%v step=%d",
 		G2P_FILE_MAGIC,
 		G2P_FILE_VERSION,
@@ -32,14 +45,6 @@ g2p_save :: proc(m: ^G2P_Model, path: string, opt: ^nn.Adam = nil, step := 0) ->
 		m.cfg.dropout,
 		step,
 	)
-	ps := g2p_parameters(m, context.temp_allocator)
-	defer delete(ps)
-	tmp := strings.concatenate({path, ".tmp"}, context.temp_allocator)
-	defer delete(tmp, context.temp_allocator)
-	if !nn.save_parameters(tmp, ps[:], opt, transmute([]u8)meta) {
-		return false
-	}
-	return train.replace_file(tmp, path)
 }
 
 // The configuration and training step stored in a G2P file.
@@ -49,7 +54,12 @@ g2p_file_info :: proc(path: string) -> (cfg: G2P_Config, step: int, ok: bool) {
 		return {}, 0, false
 	}
 	defer delete(meta, context.temp_allocator)
-	fields := strings.fields(string(meta), context.temp_allocator)
+	return g2p_info_parse(string(meta))
+}
+
+// Parses a metadata line of g2p_metadata.
+g2p_info_parse :: proc(meta: string) -> (cfg: G2P_Config, step: int, ok: bool) {
+	fields := strings.fields(meta, context.temp_allocator)
 	defer delete(fields, context.temp_allocator)
 	if len(fields) < 2 || fields[0] != G2P_FILE_MAGIC || fields[1] != "1" {
 		return {}, 0, false

@@ -104,7 +104,7 @@ Running the same command again continues from the checkpoint; `--fresh` starts o
 
 ```
 skald vocode recording.wav -o copy.wav                                   # copy synthesis
-skald say "Some text." --vocoder <data root>/runs/vocoder/vocoder.bin -o out.wav
+skald tts-say "Some text." --vocoder <data root>/runs/vocoder/vocoder.bin -o out.wav
 ```
 
 `vocode(&g, mel)` turns a log-mel into audio on the CPU or the GPU, wherever the parameters are. `vocode --threads N` limits the CPU threads.
