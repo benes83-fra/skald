@@ -481,10 +481,13 @@ Accept: each metric matches a reference implementation (MCD vs pymcd-style compu
 | VDE | 0.146 | 0.181 | 0.174 | |
 | S8 cosine same / other, EER | 0.628 / – | 0.742 / 0.098, 0.62% | 0.669 / 0.106, 1.52% | 0.768 / 0.118, 1.88% |
 | RTF (CPU) | 0.105 | 0.132 | 0.135 | |
+| ECAPA cosine, same / other speakers (`eval_check.py`) | 0.692 / – | 0.137 / 0.057 | 0.530 / 0.062 | 0.763 / 0.073 (LJSpeech 0.791) |
+| ECAPA EER | – | 32.1% | 1.25% | 0.62% |
+| Whisper small WER | 2.42% (recordings 1.86%) | 2.62% | 3.61% | 3.07% |
 
 Differences from the plan, and findings:
 - **"pymcd-style" covers the frame formula, not pymcd's features.** pymcd computes WORLD/SPTK mel-cepstra (pyworld, pysptk); skald keeps the filterbank cepstrum decided in S2. Its values are comparable only with each other, and they are higher than S10's, which compared the acoustic model's mel with the prepared features rather than vocoded audio with the recording.
-- **The S8 encoder ranks zero-shot above adaptation**, the conditioning effect found in S9 and S10, so ECAPA (`eval_check.py`) remains the judge of similarity.
+- **The S8 encoder ranks zero-shot above adaptation**, the conditioning effect found in S9 and S10. ECAPA (`eval_check.py`) ranks them the other way, as in S10, and remains the judge of similarity: adapted 0.530 against zero-shot 0.137 and recordings 0.763, which reproduces S10's 0.530 / 0.133 / 0.762 through the new path. Intelligibility holds (Whisper WER 2.6–3.6% against 3.1% for the recordings).
 - The zero-shot VCTK bundles use each speaker's 60-s enrolment embedding, not the 10-s clip of S10.
 - F0 RMSE is about 3 semitones (librosa gives the same on the WAVs). It is mostly intonation that differs from the reader's.
 - A seeding fix in `cli_tests`: unseeded tiny models sometimes gave a short zero-shot sentence a single frame, so no audio. That was an intermittent failure since S12.

@@ -72,7 +72,7 @@ Your own recordings can be a list too. Write the header and one row per recordin
 - speaker similarity with SpeechBrain's ECAPA-TDNN (VoxCeleb), against the `enrol/` clips, with the EER (sklearn's ROC, as `speaker.eer`);
 - intelligibility as Whisper's word error rate against the list's text.
 
-It scores the synthesis and the recordings alike. It needs plain `python` with torch 2.1, speechbrain 1.0 and openai-whisper. The ECAPA files are read from `~/.cache/speechbrain/spkrec-ecapa-voxceleb`; see the acoustic guide for how to fetch them. It writes `dev_check.tsv` and `dev_summary.txt` into the folder. On the CPU it takes a few seconds per WAV with Whisper small, so a VCTK folder (320 WAVs) takes about 20 minutes.
+It scores the synthesis and the recordings alike. It needs plain `python` with torch 2.1, speechbrain 1.0 and openai-whisper. The ECAPA files are read from `~/.cache/speechbrain/spkrec-ecapa-voxceleb`; see the acoustic guide for how to fetch them. It writes `dev_check.tsv` and `dev_summary.txt` into the folder. On the CPU it takes a few seconds per WAV with Whisper small, so a VCTK folder (320 WAVs) takes about 16 minutes and an LJSpeech folder (200 WAVs) about 12.
 
 ## Results
 
@@ -90,13 +90,17 @@ Baseline of the stock models (2026-12-11), on the CPU (Ryzen 7 6800H):
 | S8 cosine, same / other speakers | 0.628 / – | 0.742 / 0.098 | 0.669 / 0.106 | 0.768 / 0.118 (LJSpeech 0.699) |
 | S8 EER | – | 0.62% | 1.52% | 1.88% |
 | RTF (CPU) | 0.105 | 0.132 | 0.135 | |
+| ECAPA cosine, same / other speakers (`eval_check.py`) | 0.692 / – | 0.137 / 0.057 | 0.530 / 0.062 | 0.763 / 0.073 (LJSpeech 0.791) |
+| ECAPA EER | – | 32.1% | 1.25% | 0.62% |
+| Whisper small WER | 2.42% (recordings 1.86%) | 2.62% | 3.61% | 3.07% |
 
-Each run took 2–3 minutes. With `--gpu` the scores are the same to the printed digits and the RTF falls to about 0.04 on these short sentences.
+Each `skald eval` run took 2–3 minutes; the ECAPA and Whisper rows come from `tools/ref/eval_check.py` on the same folders. With `--gpu` the scores are the same to the printed digits and the RTF falls to about 0.04 on these short sentences.
 
 What the numbers say:
 
 - **Adaptation is closer to the recordings** than zero-shot on every measure that compares with the recording: MCD 5.3 dB lower, F0 RMSE 3.7 Hz lower, slightly lower VDE.
-- **The S8 encoder prefers zero-shot** (0.742 against 0.669) and gives it a lower EER than the recordings themselves. That is the conditioning effect described above, not better cloning; S10 found the opposite on ECAPA (0.133 zero-shot, 0.530 adapted).
+- **The S8 encoder prefers zero-shot** (0.742 against 0.669) and gives it a lower EER than the recordings themselves. That is the conditioning effect described above, not better cloning. ECAPA ranks them the other way: adapted 0.530, zero-shot 0.137, recordings 0.763, with EERs of 1.25%, 32% and 0.62%. This reproduces S10's ECAPA results (0.530, 0.133, 0.762) through bundles and the full text-to-audio path.
+- **Intelligibility holds**: Whisper's word error rate on the synthesis is 2.4–3.6%, against 1.9–3.1% on the recordings.
 - **F0 RMSE is large** (about 3 semitones). librosa gives the same values on the same WAVs, so this is not a measuring fault. The errors are spread widely: on three LJSpeech sentences the middle half of the differences spans about 500 cents, and differences beyond 600 cents, mostly octave jumps, are 8–21 % of the frames. Most of it is intonation that differs from the reader's.
 - These MCDs are higher than the S10 table's (33.2 adapted, 39.7 zero-shot). S10 compared the acoustic model's mel with the prepared features of the recording, synthesised from the prepared symbols. `skald eval` goes from the text through the vocoder and compares audio with audio, as a user hears it. Compare `skald eval` results only with each other.
 - The RTF on VCTK is higher than `say`'s 0.10 on a long text, because the sentences are short (1.5 s on average) and each has a fixed cost.
