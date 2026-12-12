@@ -1,4 +1,16 @@
-# skald
+<p align="center">
+  <img src="skald-logo-small.jpg" width="240" alt="Skald logo">
+</p>
+<h1 align="center">Skald</h1>
+
+<p align="center">
+  TTS voice cloning written in <a href="https://odin-lang.org/">Odin</a> and powered by <a href="https://github.com/benes83-fra/wotan">Wotan</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/language-Odin-1e90ff.svg" alt="Odin">
+  <img src="https://img.shields.io/badge/status-active%20development-orange.svg" alt="Status: active development">
+</p>
 
 Voice cloning in Odin: text-to-speech models trained from scratch with [wotan](https://github.com/benes83-fra/wotan), cloned to a new voice from minutes of consented recordings. [SPEC.md](SPEC.md) describes the plan and its work packages.
 
